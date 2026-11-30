@@ -122,6 +122,24 @@
           <div class="import-status" id="import-status-survey"></div>
           <div class="mapping" id="map-survey"></div>
         </div>
+
+        <div class="import-panel" data-kind="skill">
+          <h3>종목 수행능력 점수 <span class="hint">선택 · 번호·이름 + 종목 열(배구·농구 …, 0~100점). PAPS·설문으로 명단을 먼저 만든 뒤 올리세요</span></h3>
+          <div class="dropzone" data-kind="skill">
+            <p>파일을 여기에 끌어다 놓거나</p>
+            <div class="row">
+              <label class="btn">파일 선택 <input type="file" class="file-input" data-kind="skill" accept=".xlsx,.xls,.xlsm,.csv,.txt" hidden></label>
+              <button class="btn ghost btn-paste" data-kind="skill" type="button">표 붙여넣기</button>
+              <button class="btn ghost btn-template" data-kind="skill" type="button" title="지금 명단의 번호·이름과 종목 열이 들어간 엑셀 양식을 받습니다">양식 받기</button>
+            </div>
+            <label class="hint skill-sport-label">머리글이 "점수"이면 넣을 종목 <input type="text" id="skill-import-sport" placeholder="예: 배구" maxlength="20"></label>
+          </div>
+          <div class="paste-box" data-kind="skill" hidden>
+            <textarea rows="5" placeholder="엑셀에서 머리글 포함 표를 복사해 붙여넣으세요.&#10;예) 번호  이름  배구  농구&#10;    1    홍길동  80   65"></textarea>
+            <div class="row"><button class="btn btn-paste-apply" data-kind="skill" type="button">점수 넣기</button><button class="btn ghost btn-paste-cancel" data-kind="skill" type="button">닫기</button></div>
+          </div>
+          <div class="import-status log" id="import-status-skill" hidden></div>
+        </div>
       </div>
       <details class="help adv">
         <summary>어떤 형식을 읽을 수 있나요?</summary>

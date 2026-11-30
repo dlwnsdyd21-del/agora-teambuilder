@@ -656,3 +656,5 @@ dialog.dialog.wide { width: min(36rem, calc(100vw - 2rem)); }
 .bk-msg { margin: .2rem 0 .4rem; padding: .45rem .7rem; border-radius: 8px; background: #eaf6ee; color: #11643a; font-size: .9rem; }
 .bk-msg.error { background: #fdecec; color: #a11d1d; }
 .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.skill-sport-label { display: inline-flex; align-items: center; gap: .4rem; margin-top: .5rem; }
+.skill-sport-label input { width: 7em; border: 1px solid var(--line); border-radius: 6px; padding: .2rem .4rem; font: inherit; }

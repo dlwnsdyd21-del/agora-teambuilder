@@ -172,6 +172,11 @@
   function setPending(kind, fileName, sheets) {
     sheets = (sheets || []).filter(function (sh) { return sh.rows && sh.rows.length; });
     if (!sheets.length) { toast('읽을 수 있는 표가 없습니다.', true); return; }
+    /* 종목 수행능력 점수는 명단의 학생에게 바로 넣음 (열 매핑·학급 선택 없음) */
+    if (kind === 'skill') {
+      if (applySkillSheets(sheets, fileName, $('#import-status-skill'))) { var ps = $('.paste-box[data-kind=skill]'); ps.hidden = true; $('textarea', ps).value = ''; }
+      return;
+    }
     /* 가장 잘 인식되는 시트를 기본 선택 */
     var bestIdx = 0, bestScore = -1;
     sheets.forEach(function (sh, i) { var d = P.detectTable(sh.rows); if (d.score > bestScore) { bestScore = d.score; bestIdx = i; } });
@@ -782,7 +787,7 @@
     thS.hidden = !showSkill;
     thS.textContent = sport ? sport + ' 수행(100점)' : '수행능력(100점)';
     $('#skill-tools').hidden = !showSkill;
-    $('#skill-tools-hint').textContent = !sport ? '3단계에서 "＋ 종목 추가"로 종목을 먼저 만드세요.' : (s.sports.length > 1 ? '지금 칸은 ' + sport + ' 점수입니다 (종목 바꾸기: 3단계).' : '');
+    $('#skill-tools-hint').textContent = !sport ? '3단계에서 "＋ 종목 추가"로 종목을 먼저 만드세요.' : ((s.sports.length > 1 ? '지금 칸은 ' + sport + ' 점수입니다 (종목 바꾸기: 3단계). ' : '') + '⏎ 칸에 점수를 넣고 Enter를 누르면 다음 학생 칸으로 넘어갑니다.');
     if (!s.students.length) {
       rows.push(h('tr', null, h('td', { colspan: 11, class: 'empty', text: '1단계에서 자료를 불러오거나 "학생 추가"로 직접 입력하세요.' })));
     }
@@ -916,10 +921,17 @@
 
   /* ---------- 종목 수행능력 점수 붙여넣기 / 파일 ----------
    * 명단의 학생과 연결(이름이 한 명뿐이면 이름, 아니면 번호). 명단에 없는 학생은 추가하지 않음 */
-  function applySkillSheets(sheets, from) {
-    var cur = St.get().options.sport || '', res = null;
+  function applySkillSheets(sheets, from, box) {
+    box = box || $('#skill-report');
+    var typed = $('#skill-import-sport') ? $('#skill-import-sport').value.trim() : '';
+    var cur = typed || St.get().options.sport || '', res = null;
+    if (!St.get().students.length) {
+      box.hidden = false;
+      box.textContent = '⚠ 아직 명단이 없습니다. 먼저 PAPS 자료나 인성 설문 자료를 올려 명단을 만든 뒤 수행능력 점수를 올려 주세요 (명단에 없는 학생은 추가하지 않습니다).';
+      toast('명단을 먼저 만들어 주세요.', true);
+      return false;
+    }
     for (var i = 0; i < sheets.length; i++) { var r = P.extractSkillTable(sheets[i].rows || [], cur); if (r.records.length) { res = r; break; } if (!res) res = r; }
-    var box = $('#skill-report');
     if (!res || !res.records.length) {
       box.hidden = false;
       box.textContent = '⚠ 점수를 읽지 못했습니다. ' + ((res && res.warnings.join(' ')) || '머리글(번호 · 이름 · 종목)이 있는 표인지 확인해 주세요.');
@@ -982,8 +994,32 @@
     });
   }
 
+  /* 명단 표에서 Enter: 지금 칸을 반영하고 다음 학생의 같은 칸으로 (Shift+Enter는 위 학생). 한 명씩 점수를 빠르게 넣기 */
+  function bindRosterEnter() {
+    $('#roster-body').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+      var inp = e.target;
+      if (inp.tagName !== 'INPUT' || !inp.dataset.field) return;
+      var td = inp.closest('td'), tr = td && td.closest('tr');
+      if (!tr) return;
+      e.preventDefault();
+      var col = Array.prototype.indexOf.call(tr.children, td), id = tr.dataset.id, up = e.shiftKey;
+      inp.blur();   // 바뀐 값 반영 (change → 명단 다시 그림)
+      var body = $('#roster-body'), cur = body.querySelector('tr[data-id="' + id + '"]'), nx = cur, target = null;
+      while (cur && !target) {
+        nx = up ? nx.previousElementSibling : nx.nextElementSibling;
+        if (!nx) break;
+        var c = nx.children[col], t = c && c.querySelector('input[data-field]');
+        if (t && !t.disabled) target = t;
+      }
+      if (target) { target.focus(); try { target.select(); } catch (err) { /* number 칸은 select 미지원일 수 있음 */ } }
+      else toast(up ? '첫 학생입니다.' : '마지막 학생까지 넣었습니다.');
+    });
+  }
+
   function bindRosterEvents() {
     bindSkillEvents();
+    bindRosterEnter();
     $('#roster-body').addEventListener('change', function (e) {
       var inp = e.target, tr = inp.closest('tr'), field = inp.dataset.field;
       if (!tr || !field) return;
