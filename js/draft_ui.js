@@ -97,7 +97,7 @@
   /* 1차 기준 이름: PAPS → '체력' / 'PAPS' · 수행능력 → '배구' / '배구 수행능력' · 섞기 → '체력+배구' / 'PAPS+배구' */
   function fitName() {
     var o = (session && session.options) || {}, b = S.basisOf(o);
-    return b === 'skill' ? o.sport : b === 'mix' ? '체력+' + o.sport : '체력';
+    return b === 'skill' ? S.sportLabel(o) : b === 'mix' ? '체력+' + S.sportLabel(o) : '체력';
   }
   function fitLabel() { return S.fitnessLabel((session && session.options) || {}); }
   function applyFitText() {

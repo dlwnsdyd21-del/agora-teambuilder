@@ -126,9 +126,9 @@
     if (opts.includeScores) {
       var itemKeys = ['run', 'flex', 'situp', 'pushup', 'grip', 'jump', 'run50', 'bmi'];
       var T = root.AgoraPapsTable;
-      var sport = session.options.sport || '', withSkill = basis !== 'paps' || !!(sport && (session.sports || []).length);
+      var SC = root.AgoraScoring, skItems = SC ? SC.itemsOf(session.options) : [], sport = SC ? SC.sportLabel(session.options) : (session.options.sport || ''), withSkill = basis !== 'paps' || !!(sport && (session.sports || []).length);
       var sc = [['팀', '번호', '이름', '성별', 'PAPS 총점', 'PAPS 등급', 'PAPS 산출'].concat(itemKeys.map(function (k) { return T.ITEMS[k].label + ' 점수'; })).concat(VK).concat(['PAPS 대체', '인성 대체', 'PAPS 자료', '설문 자료'])
-        .concat(withSkill && sport ? [sport + ' 수행능력', sport + ' 대체'] : []).concat(basis === 'mix' ? [FL + ' 섞은 점수'] : [])];
+        .concat(withSkill && sport ? skItems.map(function (it) { return it + ' 기록'; }).concat([sport + ' 수행능력(환산)', sport + ' 대체']) : []).concat(basis === 'mix' ? [FL + ' 섞은 점수'] : [])];
       teams.forEach(function (ids, t) {
         ids.forEach(function (id) {
           var s = byId[id]; if (!s) return;
@@ -140,7 +140,7 @@
             .concat(itemKeys.map(function (k) { return d.items && d.items[k] ? d.items[k].points : ''; }))
             .concat(VK.map(function (k) { return r2(s.virtues[k]); }))
             .concat([pImp ? 'Y' : '', s.virtueImputed ? 'Y' : '', s.source && s.source.paps ? 'Y' : '', s.source && s.source.survey ? 'Y' : ''])
-            .concat(withSkill && sport ? [r2(s.skillPoints), s.skillImputed ? 'Y' : ''] : []).concat(basis === 'mix' ? [r2(s.papsPoints)] : []));
+            .concat(withSkill && sport ? skItems.map(function (it) { var v = s.skills ? s.skills[it] : undefined; return v === undefined || v === null ? '' : v; }).concat([r2(s.skillPoints), s.skillImputed ? 'Y' : '']) : []).concat(basis === 'mix' ? [r2(s.papsPoints)] : []));
         });
       });
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sc), '교사용 개인점수');

@@ -781,13 +781,18 @@
     var body = $('#roster-body'), rows = [];
     var byId = {}; prep.forEach(function (p) { byId[p.id] = p; });
     /* 종목 수행능력 열: 종목이 있거나 기준이 PAPS가 아닐 때 (오늘 종목) */
-    var sport = s.options.sport || '';
+    /* 1차 기준에 쓰는 종목·항목마다 한 칸 (여러 개면 칸도 여러 개) */
+    var items = S.itemsOf(s.options), sport = items.length ? S.sportLabel(s.options) : '';
     var showSkill = !!((s.sports && s.sports.length) || (s.options.fitnessBasis && s.options.fitnessBasis !== 'paps'));
     var thS = $('#th-skill');
+    $$('th.th-skill-extra').forEach(function (x) { x.parentNode.removeChild(x); });
     thS.hidden = !showSkill;
-    thS.textContent = sport ? sport + ' 수행(100점)' : '수행능력(100점)';
+    thS.textContent = items.length ? items[0] + (items.length === 1 ? ' 수행' : '') : '수행능력';
+    var thAfter = thS;
+    items.slice(1).forEach(function (it) { var th = h('th', { class: 'th-skill-extra', text: it, title: it + ' 기록 (원점수 그대로)' }); thAfter.parentNode.insertBefore(th, thAfter.nextSibling); thAfter = th; th.hidden = !showSkill; });
     $('#skill-tools').hidden = !showSkill;
-    $('#skill-tools-hint').textContent = !sport ? '3단계에서 "＋ 종목 추가"로 종목을 먼저 만드세요.' : ((s.sports.length > 1 ? '지금 칸은 ' + sport + ' 점수입니다 (종목 바꾸기: 3단계). ' : '') + '⏎ 칸에 점수를 넣고 Enter를 누르면 다음 학생 칸으로 넘어갑니다.');
+    $('#skill-tools-hint').textContent = !items.length ? '3단계에서 "＋ 종목 추가"로 종목을 먼저 만드세요.'
+      : (s.sports.length > items.length ? '표에는 3단계에서 고른 항목(' + sport + ')만 보입니다. ' : '') + '⏎ 칸에 기록(원점수)을 넣고 Enter를 누르면 다음 학생 칸으로 넘어갑니다.';
     if (!s.students.length) {
       rows.push(h('tr', null, h('td', { colspan: 11, class: 'empty', text: '1단계에서 자료를 불러오거나 "학생 추가"로 직접 입력하세요.' })));
     }
@@ -843,15 +848,22 @@
       if (p.papsTotalImputed) papsTd.appendChild(h('span', { class: 'badge warn', text: '대체', title: 'PAPS 자료가 없어 학급 평균 점수로 채웠습니다' }));
       tr.appendChild(papsTd);
       /* 종목 수행능력 (오늘 종목) */
-      var skTd = h('td', { class: 'num' });
-      if (!showSkill) skTd.hidden = true;
-      else if (sport) {
-        var sv = S.skillValue(st, sport);
-        skTd.appendChild(h('input', { type: 'number', step: 'any', min: 0, max: 100, 'data-field': 'skill', class: 'skill-edit', value: sv === null ? '' : sv,
-          placeholder: p.skillImputed && p.skillPoints !== null ? fmt(p.skillPoints, 0) : '', title: sport + ' 수행능력 점수 (0~100점). 비우면 학급 평균으로 채웁니다.' }));
-        if (p.skillImputed) skTd.appendChild(h('span', { class: 'badge warn', text: '대체', title: sport + ' 점수가 없어 학급 평균으로 채웁니다' }));
-      } else skTd.appendChild(h('span', { class: 'hint', text: '종목 없음' }));
-      tr.appendChild(skTd);
+      if (!items.length) {
+        var skTd = h('td', { class: 'num' });
+        if (!showSkill) skTd.hidden = true; else skTd.appendChild(h('span', { class: 'hint', text: '종목 없음' }));
+        tr.appendChild(skTd);
+      }
+      items.forEach(function (it, ii) {
+        var td = h('td', { class: 'num' });
+        if (!showSkill) td.hidden = true;
+        var sv = S.skillValue(st, it), info = p.skillItems && p.skillItems[ii];
+        var conv = info && info.points !== null && sv !== null && Math.abs(info.points - sv) > 0.05 ? ' → 편성용 ' + fmt(info.points, 0) + '점' : '';
+        td.appendChild(h('input', { type: 'number', step: 'any', 'data-field': 'skill', 'data-sport': it, class: 'skill-edit', value: sv === null ? '' : sv,
+          placeholder: ii === 0 && p.skillImputed && p.skillPoints !== null ? fmt(p.skillPoints, 0) : '',
+          title: it + ' 기록 (원점수 그대로. 100이 넘어도 됩니다)' + conv + (items.length > 1 ? '\n' + sport + ' 평균(편성용) ' + fmt(p.skillPoints, 0) + '점' : '') + '\n비우면 ' + (items.length > 1 ? '나머지 항목 평균으로, 모두 비면 ' : '') + '학급 평균으로 채웁니다.' }));
+        if (ii === 0 && p.skillImputed) td.appendChild(h('span', { class: 'badge warn', text: '대체', title: sport + ' 기록이 없어 학급 평균으로 채웁니다' }));
+        tr.appendChild(td);
+      });
       /* 덕목 */
       VK.forEach(function (k) {
         var td = h('td', { class: 'num' });
@@ -946,7 +958,9 @@
       });
       if (!Array.isArray(s.sports)) s.sports = [];
       res.sports.forEach(function (sp) { if (s.sports.indexOf(sp) < 0) s.sports.push(sp); });
-      if (!s.options.sport || res.sports.indexOf(s.options.sport) < 0) s.options.sport = res.sports[0];
+      /* 파일에 든 종목·항목을 모두 편성에 씀 (3단계에서 빼거나 더할 수 있음) */
+      s.options.sportItems = res.sports.slice();
+      s.options.sport = res.sports[0];
       res.records.forEach(function (r) {
         var st = null, nk = r.name ? normName(r.name) : null;
         if (nk && byName[nk] && byName[nk].length === 1) st = byName[nk][0];
@@ -961,7 +975,8 @@
       });
     });
     var msg = '✔ ' + (from || '표') + '에서 ' + linked + '명의 점수를 넣었습니다 (' + res.sports.map(function (sp) { return sp + ' ' + (perSport[sp] || 0) + '명'; }).join(' · ') + ').';
-    if (res.clipped) msg += ' 0~100 밖의 값 ' + res.clipped + '개는 0 또는 100으로 맞췄습니다.';
+    if (res.sports.length > 1) msg += ' ' + res.sports.length + '개 항목을 모두 편성에 씁니다 (항목마다 0~100점으로 바꿔 평균). 3단계에서 항목을 빼거나 "낮을수록 좋음"(시간 기록)을 고를 수 있습니다.';
+    if (res.over100) msg += ' 100이 넘는 기록 ' + res.over100 + '개는 그대로 두고, 편성할 때 우리 반 최고 기록(또는 3단계에서 넣은 만점)을 100점으로 바꿔 씁니다.';
     if (res.skipped) msg += ' 번호·이름이나 점수가 없는 행 ' + res.skipped + '개는 건너뛰었습니다.';
     if (unmatched.length) msg += ' ⚠ 명단에서 찾지 못한 ' + unmatched.length + '명: ' + unmatched.slice(0, 8).join(', ') + (unmatched.length > 8 ? ' …' : '') + ' (명단에 먼저 학생을 넣은 뒤 다시 붙여넣으세요)';
     if (res.warnings.length) msg += ' ' + res.warnings.join(' ');
@@ -1032,10 +1047,10 @@
         else if (field === 'status') st.status = val || '';
         else if (field === 'papsGiven') st.papsGiven = S.toNum(val);
         else if (field === 'skill') {
-          var sp = s.options.sport, sv = S.toNum(val);
+          var sp = inp.dataset.sport || s.options.sport, sv = S.toNum(val);
           if (!sp) return;
           if (sv === null) { if (st.skills) { delete st.skills[sp]; if (!Object.keys(st.skills).length) delete st.skills; } }
-          else { st.skills = st.skills || {}; st.skills[sp] = Math.max(0, Math.min(100, sv)); }
+          else { st.skills = st.skills || {}; st.skills[sp] = sv; }
         }
         else if (field === 'papsOverride') {
           /* 교사 수정 총점: 비우거나 원래 점수와 같으면 수정 해제 */
@@ -1156,23 +1171,19 @@
     var o = s.options, basis = o.fitnessBasis || 'paps', sports = s.sports || [];
     $$('input[name=fitnessBasis]').forEach(function (r) { r.checked = basis === r.value; });
     $('#sport-row').hidden = basis === 'paps';
-    var sel = $('#opt-sport');
-    if (document.activeElement !== sel) {
-      clear(sel);
-      if (!sports.length) sel.appendChild(h('option', { value: '', text: '(종목 없음)' }));
-      sports.forEach(function (sp) { sel.appendChild(h('option', { value: sp, text: sp, selected: sp === o.sport })); });
-    }
-    $('#btn-sport-rename').disabled = $('#btn-sport-delete').disabled = !o.sport;
+    renderSportItems(s);
     $('#skillWeight-wrap').hidden = basis !== 'mix';
     setIfIdle($('#opt-skillWeight'), Math.round((typeof o.skillWeight === 'number' ? o.skillWeight : 0.5) * 100));
     $('#skillWeight-value').textContent = Math.round((typeof o.skillWeight === 'number' ? o.skillWeight : 0.5) * 100) + '%';
     var hint = $('#sport-hint'), warn = false, msg = '';
     if (basis !== 'paps') {
-      if (!o.sport) { msg = '⚠ "＋ 종목 추가"로 종목(예: 배구)을 만든 뒤, 2단계 명단에서 학생마다 수행능력 점수(0~100점)를 넣어 주세요. 종목을 고르기 전에는 PAPS 총점으로 편성합니다.'; warn = true; }
+      var lab = S.sportLabel(o);
+      if (!lab) { msg = '⚠ "＋ 종목 추가"로 종목(예: 배구)을 만들거나 1단계에서 수행능력 점수 파일을 올린 뒤, 학생마다 기록을 넣어 주세요. 종목을 고르기 전에는 PAPS 총점으로 편성합니다.'; warn = true; }
       else {
-        var have = prep.filter(function (p) { return !p.skillImputed; }).length;
-        if (!have) { msg = '⚠ 아직 ' + o.sport + ' 점수가 있는 학생이 없습니다. 2단계 명단의 "' + o.sport + ' 수행" 칸에 점수를 넣거나 "수행능력 점수 붙여넣기"로 한 번에 넣어 주세요.'; warn = true; }
-        else msg = o.sport + ' 점수 ' + have + '명 / 참여 ' + prep.length + '명' + (have < prep.length ? ' — 점수가 없는 ' + (prep.length - have) + '명은 학급 평균으로 채웁니다.' : '') +
+        var have = prep.filter(function (p) { return !p.skillImputed; }).length, part = prep.filter(function (p) { return p.skillPartial; }).length;
+        if (!have) { msg = '⚠ 아직 ' + lab + ' 기록이 있는 학생이 없습니다. 2단계 명단의 칸에 기록을 넣거나 "수행능력 점수 붙여넣기"로 한 번에 넣어 주세요.'; warn = true; }
+        else msg = lab + ' 기록 ' + have + '명 / 참여 ' + prep.length + '명' + (have < prep.length ? ' — 기록이 없는 ' + (prep.length - have) + '명은 학급 평균으로 채웁니다.' : '') +
+          (part ? ' 일부 항목만 있는 ' + part + '명은 있는 항목의 평균을 씁니다.' : '') +
           (basis === 'mix' ? ' 섞은 점수 = 수행능력 × ' + Math.round(o.skillWeight * 100) + '% + PAPS × ' + Math.round((1 - o.skillWeight) * 100) + '%' : '');
       }
     }
@@ -1181,12 +1192,40 @@
     var name = S.fitnessLabel(o);
     $$('.basis-name').forEach(function (el) { el.textContent = name; });
   }
+  /* 3단계: 편성에 쓸 종목·항목 고르기 (여러 개 가능) · 낮을수록 좋음 · 만점 · 이름 바꾸기 · 삭제 */
+  function renderSportItems(s) {
+    var box = $('#sport-items');
+    if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && document.activeElement.type === 'number') return;   // 만점 입력 중
+    var o = s.options, sports = s.sports || [], on = S.itemsOf(o);
+    clear(box);
+    if (!sports.length) { box.appendChild(h('span', { class: 'hint', text: '(종목 없음)' })); return; }
+    sports.forEach(function (sp) {
+      var raw = s.students.map(function (st) { return S.skillValue(st, sp); });
+      var have = raw.filter(function (v) { return v !== null; });
+      var lower = !!(o.skillLower && o.skillLower[sp]), full = o.skillFull && o.skillFull[sp] !== undefined ? o.skillFull[sp] : '';
+      var sc = S.itemScaler(raw, sp, o);
+      var how = !have.length ? '기록 없음'
+        : '기록 ' + have.length + '명 · ' + fmt(Math.min.apply(null, have), 0) + '~' + fmt(Math.max.apply(null, have), 0) + ' → '
+          + (sc.lower ? '가장 빠른(낮은) ' + fmt(sc.best, 1) + '이 100점' : sc.full ? '만점 ' + fmt(sc.full, 0) + '이 100점' : '반 최고 ' + fmt(sc.best, 0) + '이 100점');
+      var checked = on.indexOf(sp) >= 0;
+      box.appendChild(h('div', { class: 'sport-item' + (checked ? ' on' : ''), dataset: { sport: sp } },
+        h('label', { class: 'si-name' }, h('input', { type: 'checkbox', class: 'si-on', checked: checked }), ' ' + sp),
+        h('label', { class: 'si-opt', title: '시간 기록처럼 숫자가 작을수록 잘한 항목' }, h('input', { type: 'checkbox', class: 'si-low', checked: lower }), ' 낮을수록 좋음'),
+        h('label', { class: 'si-opt', title: '비우면 우리 반 최고 기록을 100점으로 바꿉니다. 정해진 만점(예: 200점, 10개)이 있으면 넣으세요' }, '만점 ',
+          h('input', { type: 'number', class: 'si-full', step: 'any', min: 0, value: full, placeholder: '반 최고', disabled: lower })),
+        h('span', { class: 'hint si-how', text: how }),
+        h('button', { class: 'btn ghost small si-ren', type: 'button', title: '이름 바꾸기' }, '✎'),
+        h('button', { class: 'btn ghost small danger si-del', type: 'button', title: '이 항목과 학생 기록 지우기' }, '✕')));
+    });
+  }
   function renameSportIn(sess, from, to) {
     sess.sports = (sess.sports || []).map(function (x) { return x === from ? to : x; });
     sess.students.forEach(function (st) {
       if (st.skills && st.skills[from] !== undefined) { st.skills[to] = st.skills[from]; delete st.skills[from]; }
     });
     if (sess.options.sport === from) sess.options.sport = to;
+    sess.options.sportItems = (sess.options.sportItems || []).map(function (x) { return x === from ? to : x; });
+    ['skillLower', 'skillFull'].forEach(function (k) { var m = sess.options[k]; if (m && m[from] !== undefined) { m[to] = m[from]; delete m[from]; } });
   }
   function addSport(name, select) {
     name = String(name || '').trim();
@@ -1194,7 +1233,11 @@
     St.update(function (s) {
       if (!Array.isArray(s.sports)) s.sports = [];
       if (s.sports.indexOf(name) < 0) s.sports.push(name);
-      if (select || !s.options.sport) s.options.sport = name;
+      if (!Array.isArray(s.options.sportItems)) s.options.sportItems = [];
+      if (select || !s.options.sport) {
+        if (s.options.sportItems.indexOf(name) < 0) s.options.sportItems.push(name);
+        s.options.sport = s.options.sportItems[0];
+      }
     });
     return true;
   }
@@ -1202,7 +1245,53 @@
     $$('input[name=fitnessBasis]').forEach(function (r) {
       r.addEventListener('change', function () { if (r.checked) St.update(function (s) { s.options.fitnessBasis = r.value; }); });
     });
-    $('#opt-sport').addEventListener('change', function (e) { var v = e.target.value; St.update(function (s) { s.options.sport = v; }); e.target.blur(); });
+    var items = $('#sport-items');
+    items.addEventListener('change', function (e) {
+      var row = e.target.closest('.sport-item'); if (!row) return;
+      var sp = row.dataset.sport, t = e.target;
+      if (t.classList.contains('si-on')) {
+        var cur = S.itemsOf(St.get().options);
+        if (!t.checked && cur.length === 1 && cur[0] === sp) { t.checked = true; toast('항목을 하나 이상 골라야 합니다. PAPS만 쓰려면 위에서 "PAPS 총점"을 고르세요.', true); return; }
+        St.update(function (s) {
+          var list = S.itemsOf(s.options).slice();
+          if (t.checked && list.indexOf(sp) < 0) list.push(sp);
+          if (!t.checked) list = list.filter(function (x) { return x !== sp; });
+          list.sort(function (a, b) { return s.sports.indexOf(a) - s.sports.indexOf(b); });
+          s.options.sportItems = list; s.options.sport = list[0] || '';
+        });
+      } else if (t.classList.contains('si-low')) {
+        St.update(function (s) { s.options.skillLower = Object.assign({}, s.options.skillLower); if (t.checked) s.options.skillLower[sp] = true; else delete s.options.skillLower[sp]; });
+      } else if (t.classList.contains('si-full')) {
+        var v = S.toNum(t.value);
+        t.blur();
+        St.update(function (s) { s.options.skillFull = Object.assign({}, s.options.skillFull); if (v !== null && v > 0) s.options.skillFull[sp] = v; else delete s.options.skillFull[sp]; });
+      }
+    });
+    items.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.classList.contains('si-full')) e.target.blur(); });
+    items.addEventListener('click', function (e) {
+      var row = e.target.closest('.sport-item'); if (!row) return;
+      var sp = row.dataset.sport;
+      if (e.target.closest('.si-ren')) {
+        var to = prompt('새 이름', sp);
+        if (to === null) return;
+        to = to.trim();
+        if (!to || to === sp) return;
+        if ((St.get().sports || []).indexOf(to) >= 0) { toast('같은 이름의 종목이 이미 있습니다.', true); return; }
+        St.update(function (s) { renameSportIn(s, sp, to); });
+      } else if (e.target.closest('.si-del')) {
+        var n = St.get().students.filter(function (st) { return S.skillValue(st, sp) !== null; }).length;
+        if (!confirm(sp + (n ? '과 학생 ' + n + '명의 기록' : '') + '을 지울까요? (상단 되돌리기로 되살릴 수 있습니다)')) return;
+        St.update(function (s) {
+          s.sports = (s.sports || []).filter(function (x) { return x !== sp; });
+          s.students.forEach(function (st) { if (st.skills) { delete st.skills[sp]; if (!Object.keys(st.skills).length) delete st.skills; } });
+          s.options.sportItems = (s.options.sportItems || []).filter(function (x) { return x !== sp; });
+          if (!s.options.sportItems.length && s.sports.length) s.options.sportItems = [s.sports[0]];
+          s.options.sport = s.options.sportItems[0] || '';
+          if (s.options.skillLower) delete s.options.skillLower[sp];
+          if (s.options.skillFull) delete s.options.skillFull[sp];
+        });
+      }
+    });
     $('#opt-skillWeight').addEventListener('input', function (e) { $('#skillWeight-value').textContent = e.target.value + '%'; });
     $('#opt-skillWeight').addEventListener('change', function (e) { var v = Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)) / 100; St.update(function (s) { s.options.skillWeight = v; }, { noUndo: true }); });
     $('#btn-sport-add').addEventListener('click', function () {
@@ -1210,28 +1299,9 @@
       if (name === null) return;
       name = name.trim();
       if (!name) return;
-      if ((St.get().sports || []).indexOf(name) >= 0) { St.update(function (s) { s.options.sport = name; }); toast(name + ' 종목을 골랐습니다.'); return; }
+      if ((St.get().sports || []).indexOf(name) >= 0) { addSport(name, true); toast(name + ' 항목을 골랐습니다.'); return; }
       addSport(name, true);
-      toast(name + ' 종목을 만들었습니다. 2단계 명단에서 학생마다 점수(0~100)를 넣어 주세요.');
-    });
-    $('#btn-sport-rename').addEventListener('click', function () {
-      var from = St.get().options.sport; if (!from) return;
-      var to = prompt('새 종목 이름', from);
-      if (to === null) return;
-      to = to.trim();
-      if (!to || to === from) return;
-      if ((St.get().sports || []).indexOf(to) >= 0) { toast('같은 이름의 종목이 이미 있습니다.', true); return; }
-      St.update(function (s) { renameSportIn(s, from, to); });
-    });
-    $('#btn-sport-delete').addEventListener('click', function () {
-      var sp = St.get().options.sport; if (!sp) return;
-      var n = St.get().students.filter(function (st) { return S.skillValue(st, sp) !== null; }).length;
-      if (!confirm(sp + ' 종목' + (n ? '과 학생 ' + n + '명의 점수' : '') + '를 지울까요? (상단 되돌리기로 되살릴 수 있습니다)')) return;
-      St.update(function (s) {
-        s.sports = (s.sports || []).filter(function (x) { return x !== sp; });
-        s.students.forEach(function (st) { if (st.skills) { delete st.skills[sp]; if (!Object.keys(st.skills).length) delete st.skills; } });
-        s.options.sport = s.sports[0] || '';
-      });
+      toast(name + ' 항목을 만들었습니다. 2단계 명단에서 학생마다 기록을 넣어 주세요 (Enter로 다음 학생).');
     });
   }
   function bindSettingsEvents() {
@@ -1640,8 +1710,9 @@
   /* 첫 줄(1차 기준)의 이름을 지금 기준에 맞춤: PAPS → 체력 · 수행능력 → 종목 이름 · 섞기 → PAPS+종목 */
   function setMetricBasis(o) {
     var b = S.basisOf(o), m = METRICS[0];
-    if (b === 'skill') { m.icon = '🎯'; m.name = o.sport; m.sub = o.sport + ' 수행능력 점수'; m.and = o.sport + ' 실력과'; }
-    else if (b === 'mix') { var w = Math.round((typeof o.skillWeight === 'number' ? o.skillWeight : 0.5) * 100); m.icon = '🎯'; m.name = '체력+' + o.sport; m.sub = o.sport + ' 수행능력 ' + w + '% + PAPS ' + (100 - w) + '%'; m.and = '체력·' + o.sport + ' 실력과'; }
+    var sl = S.sportLabel(o);
+    if (b === 'skill') { m.icon = '🎯'; m.name = sl; m.sub = sl + ' 수행능력 점수'; m.and = sl + ' 실력과'; }
+    else if (b === 'mix') { var w = Math.round((typeof o.skillWeight === 'number' ? o.skillWeight : 0.5) * 100); m.icon = '🎯'; m.name = '체력+' + sl; m.sub = sl + ' 수행능력 ' + w + '% + PAPS ' + (100 - w) + '%'; m.and = '체력·' + sl + ' 실력과'; }
     else { m.icon = '💪'; m.name = '체력'; m.sub = 'PAPS 종합 점수'; m.and = '체력과'; }
     return m;
   }

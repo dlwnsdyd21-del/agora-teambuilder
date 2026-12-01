@@ -491,15 +491,15 @@
 
   /*
    * 종목 수행능력 표: 번호·이름(또는 학번) + 종목 열(머리글이 종목 이름, 예: "배구", "농구 점수", "배구(100점)").
-   * 머리글이 "점수"·"수행능력"처럼 종목 이름이 아니면 currentSport 에 넣음. 값은 0~100으로 자름.
-   * 반환 { sports:[이름], records:[{no, name, scores:{종목: 점수}}], clipped, skipped, warnings }
+   * 머리글이 "점수"·"수행능력"처럼 종목 이름이 아니면 currentSport 에 넣음. 값은 원점수 그대로 (편성할 때 항목마다 0~100으로 환산).
+   * 반환 { sports:[이름], records:[{no, name, scores:{종목: 점수}}], over100, skipped, warnings }
    */
   var SKILL_GENERIC = ['점수', '수행', '수행능력', '수행점수', '수행능력점수', '실기', '실기점수', '실기평가', '기능', '기능점수', '기량', '종목점수', '총점', '100점'];
   function skillSportName(h) {
     return cellStr(h).replace(/\(?\s*\d+\s*점\s*(만점)?\s*\)?$/, '').replace(/\s*(수행\s*능력|수행|실기|기능)?\s*(점수|평가)?\s*$/, '').trim();
   }
   function extractSkillTable(rows, currentSport) {
-    var out = { sports: [], records: [], clipped: 0, skipped: 0, warnings: [] };
+    var out = { sports: [], records: [], over100: 0, skipped: 0, warnings: [] };
     var hr = -1, cols = null;
     for (var r = 0; r < Math.min(rows.length, 12) && hr < 0; r++) {
       var row = rows[r] || [], base = {}, sc = [];
@@ -530,7 +530,7 @@
       cols.sc.forEach(function (x) {
         var v = S.toNum(row[x.c]);
         if (v === null) return;
-        if (v < 0 || v > 100) { out.clipped++; v = Math.max(0, Math.min(100, v)); }
+        if (v > 100) out.over100++;
         scores[x.sport] = v; any = true;
       });
       if ((no === null && !name) || !any) { out.skipped++; return; }

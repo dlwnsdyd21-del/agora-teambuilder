@@ -14,7 +14,10 @@
     captains: {},                              // 드래프트 팀 주장: {팀 번호: 학생 id}
     fitnessBasis: 'paps',                      // 1차 균등 기준: 'paps' | 'skill'(종목 수행능력) | 'mix'(섞기)
     sport: '',                                 // 오늘 종목 (session.sports 가운데 하나)
-    skillWeight: 0.5                           // 섞기에서 수행능력 비중 (0~1)
+    skillWeight: 0.5,                          // 섞기에서 수행능력 비중 (0~1)
+    sportItems: [],                            // 1차 기준에 함께 쓰는 종목·세부 항목 (여러 개면 환산 점수의 평균). 비면 sport 하나
+    skillLower: {},                            // {항목: true} 낮을수록 좋은 기록 (시간 등)
+    skillFull: {}                              // {항목: 만점} 비우면 우리 반 최고 기록을 100점으로 환산
   };
   var HISTORY_MAX = 5;                         // 새로운 조합 편성에 참고하는 지난 편성 수
 
@@ -52,6 +55,11 @@
     if (['paps', 'skill', 'mix'].indexOf(s.options.fitnessBasis) < 0) s.options.fitnessBasis = 'paps';
     if (s.options.sport && s.sports.indexOf(s.options.sport) < 0) s.options.sport = s.sports[0] || '';
     if (!s.options.sport && s.sports.length) s.options.sport = s.sports[0];
+    s.options.sportItems = (Array.isArray(s.options.sportItems) ? s.options.sportItems : []).filter(function (x, i, a) { return s.sports.indexOf(x) >= 0 && a.indexOf(x) === i; });
+    if (!s.options.sportItems.length && s.options.sport) s.options.sportItems = [s.options.sport];
+    if (s.options.sportItems.length && s.options.sportItems.indexOf(s.options.sport) < 0) s.options.sport = s.options.sportItems[0];
+    s.options.skillLower = (s.options.skillLower && typeof s.options.skillLower === 'object') ? Object.assign({}, s.options.skillLower) : {};
+    s.options.skillFull = (s.options.skillFull && typeof s.options.skillFull === 'object') ? Object.assign({}, s.options.skillFull) : {};
     if (typeof s.options.skillWeight !== 'number' || !(s.options.skillWeight >= 0 && s.options.skillWeight <= 1)) s.options.skillWeight = DEFAULT_OPTIONS.skillWeight;
     s.options.captains = (s.options.captains && typeof s.options.captains === 'object') ? Object.assign({}, s.options.captains) : {};   // 기본값 객체를 공유하지 않도록 복사
     return s;

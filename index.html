@@ -124,7 +124,7 @@
         </div>
 
         <div class="import-panel" data-kind="skill">
-          <h3>종목 수행능력 점수 <span class="hint">선택 · 번호·이름 + 종목 열(배구·농구 …, 0~100점). PAPS·설문으로 명단을 먼저 만든 뒤 올리세요</span></h3>
+          <h3>종목 수행능력 점수 <span class="hint">선택 · 번호·이름 + 항목 열(슛·드리블·배구 … 원점수 그대로, 여러 열 가능). PAPS·설문으로 명단을 먼저 만든 뒤 올리세요</span></h3>
           <div class="dropzone" data-kind="skill">
             <p>파일을 여기에 끌어다 놓거나</p>
             <div class="row">
@@ -182,7 +182,7 @@
       <div class="table-wrap">
         <table class="roster" id="roster-table">
           <thead>
-            <tr><th title="파일의 출석번호 그대로 (결번은 비어 있음)">출석번호</th><th>이름</th><th>성별</th><th>PAPS 총점(100점)</th><th id="th-skill" hidden title="오늘 종목의 수행능력 점수 (0~100점). 3단계에서 종목을 고르거나 추가합니다">수행능력(100점)</th><th>성실</th><th>협동</th><th>정의</th><th>배려</th><th>참여 · 자료</th><th></th></tr>
+            <tr><th title="파일의 출석번호 그대로 (결번은 비어 있음)">출석번호</th><th>이름</th><th>성별</th><th>PAPS 총점(100점)</th><th id="th-skill" hidden title="수행능력 기록 (원점수 그대로). 3단계에서 편성에 쓸 종목·항목을 고릅니다">수행능력</th><th>성실</th><th>협동</th><th>정의</th><th>배려</th><th>참여 · 자료</th><th></th></tr>
           </thead>
           <tbody id="roster-body"></tbody>
         </table>
@@ -204,16 +204,15 @@
         <h3>1차로 고르게 맞출 점수 <span class="hint">팀 평균이 비슷해지도록 먼저 맞추는 기준입니다. 그다음 인성 4덕목을 고르게 맞춥니다</span></h3>
         <div class="row wrap mode-pick">
           <label class="radio"><input type="radio" name="fitnessBasis" value="paps"> <b>PAPS 총점</b> <span class="hint">건강체력 평가 점수(100점)</span></label>
-          <label class="radio"><input type="radio" name="fitnessBasis" value="skill"> <b>종목 수행능력</b> <span class="hint">오늘 할 종목의 실기·관찰 점수(100점)</span></label>
+          <label class="radio"><input type="radio" name="fitnessBasis" value="skill"> <b>종목 수행능력</b> <span class="hint">오늘 할 종목의 실기·관찰 기록 (항목 여러 개 가능)</span></label>
           <label class="radio"><input type="radio" name="fitnessBasis" value="mix"> <b>섞기</b> <span class="hint">PAPS와 수행능력을 비율대로 합친 점수</span></label>
         </div>
         <div id="sport-row" class="sport-row" hidden>
-          <label>오늘 종목
-            <select id="opt-sport"></select>
-          </label>
-          <button id="btn-sport-add" class="btn small" type="button">＋ 종목 추가</button>
-          <button id="btn-sport-rename" class="btn ghost small adv" type="button">이름 바꾸기</button>
-          <button id="btn-sport-delete" class="btn ghost small danger adv" type="button">종목 삭제</button>
+          <div class="sport-pick">
+            <div><b>편성에 쓸 종목·항목</b> <span class="hint">여러 개를 고르면(예: 슛·드리블) 항목마다 0~100점으로 바꾼 뒤 평균을 씁니다. 기록은 원점수 그대로 넣으세요</span></div>
+            <div id="sport-items" class="sport-items"></div>
+            <button id="btn-sport-add" class="btn small" type="button">＋ 종목·항목 추가</button>
+          </div>
           <label id="skillWeight-wrap" class="weight" hidden>수행능력 비중 <b id="skillWeight-value"></b>
             <input type="range" id="opt-skillWeight" min="0" max="100" step="10">
             <span class="hint">나머지는 PAPS 비중</span>

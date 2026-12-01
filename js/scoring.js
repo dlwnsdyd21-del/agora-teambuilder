@@ -338,29 +338,71 @@
   /* ---------- 1차 균등 기준 (PAPS / 종목 수행능력 / 섞기) ----------
    * 편성 로직(알고리즘·드래프트·새로운 조합)은 papsPoints·papsGrade·papsImputed 만 읽으므로,
    * 여기서 이 세 값을 고른 기준 점수로 바꿔 넣는다. PAPS 원래 값은 papsTotal* 에 남김. */
+  /* 1차 기준에 쓰는 종목(세부 항목) 목록: options.sportItems (여러 개면 환산 점수의 평균), 없으면 options.sport 하나 */
+  function itemsOf(options) {
+    options = options || {};
+    var list = Array.isArray(options.sportItems) ? options.sportItems.filter(function (x) { return typeof x === 'string' && x; }) : [];
+    if (!list.length && options.sport) list = [options.sport];
+    return list;
+  }
+  /* 이름: 하나면 그 이름, 셋까지는 '슛·드리블', 넘으면 '슛·드리블 외 2' */
+  function sportLabel(options) {
+    var it = itemsOf(options);
+    if (it.length <= 3) return it.join('·');
+    return it.slice(0, 2).join('·') + ' 외 ' + (it.length - 2);
+  }
   function basisOf(options) {
     var b = options && options.fitnessBasis;
-    if ((b === 'skill' || b === 'mix') && options.sport) return b;
+    if ((b === 'skill' || b === 'mix') && itemsOf(options).length) return b;
     return 'paps';
   }
+  /* 학생의 원점수 (자르지 않음: 줄넘기 150회, 200점 만점 등 그대로) */
   function skillValue(st, sport) {
     if (!sport || !st || !st.skills) return null;
-    var v = toNum(st.skills[sport]);
-    return v === null ? null : Math.max(0, Math.min(100, v));
+    return toNum(st.skills[sport]);
+  }
+  /* 한 항목의 원점수 → 0~100 환산.
+   * 높을수록 좋음: 만점(options.skillFull[항목])을 넣었으면 원점수 ÷ 만점, 아니면 우리 반 최고 기록을 100점으로.
+   * 낮을수록 좋음(options.skillLower[항목], 시간 기록 등): 우리 반 최고(가장 낮은) 기록 ÷ 원점수. */
+  function itemScaler(vals, item, options) {
+    options = options || {};
+    var lower = !!(options.skillLower && options.skillLower[item]);
+    var full = options.skillFull ? toNum(options.skillFull[item]) : null;
+    var have = vals.filter(function (v) { return v !== null; });
+    if (lower) {
+      var pos = have.filter(function (v) { return v > 0; });
+      var best = pos.length ? Math.min.apply(null, pos) : null;
+      return { lower: true, full: null, best: best, fn: function (v) { return v === null ? null : (best === null || v <= 0) ? 100 : Math.max(0, Math.min(100, best / v * 100)); } };
+    }
+    var top = have.length ? Math.max.apply(null, have) : null;
+    var useFull = full !== null && full > 0;
+    var den = useFull ? full : (top !== null && top > 0 ? top : 100);
+    return { lower: false, full: useFull ? full : null, best: top, den: den, fn: function (v) { return v === null ? null : Math.max(0, Math.min(100, v / den * 100)); } };
   }
   function applyFitnessBasis(prepared, options) {
     options = options || {};
-    var sport = options.sport || '';
+    var items = itemsOf(options), label = sportLabel(options);
     var basis = basisOf(options);
-    var vals = prepared.map(function (s) { return skillValue(s, sport); });
+    /* 항목마다 환산 → 학생마다 있는 항목의 평균 */
+    var per = items.map(function (it) {
+      var raw = prepared.map(function (s) { return skillValue(s, it); });
+      var sc = itemScaler(raw, it, options);
+      return { item: it, raw: raw, pts: raw.map(sc.fn) };
+    });
+    var vals = prepared.map(function (s, i) {
+      var got = per.map(function (x) { return x.pts[i]; }).filter(function (v) { return v !== null; });
+      return got.length ? mean(got) : null;
+    });
     var sm = mean(vals);
     if (sm === null) sm = 50;
     var w = typeof options.skillWeight === 'number' ? Math.max(0, Math.min(1, options.skillWeight)) : 0.5;
     prepared.forEach(function (s, i) {
       s.papsTotal = s.papsPoints; s.papsTotalGrade = s.papsGrade; s.papsTotalImputed = s.papsImputed;
-      s.skillSport = sport || null;
+      s.skillSport = items.length ? label : null;
       s.skillImputed = vals[i] === null;
-      s.skillPoints = sport ? (vals[i] === null ? sm : vals[i]) : null;
+      s.skillPoints = items.length ? (vals[i] === null ? sm : vals[i]) : null;
+      s.skillItems = items.length ? per.map(function (x) { return { item: x.item, raw: x.raw[i], points: x.pts[i] }; }) : null;
+      s.skillPartial = !s.skillImputed && !!s.skillItems && s.skillItems.some(function (x) { return x.raw === null; });
       s.fitnessBasis = basis;
       if (basis === 'skill') {
         s.papsPoints = s.skillPoints; s.papsImputed = s.skillImputed;
@@ -372,24 +414,25 @@
     });
     return prepared;
   }
-  /* 기준 이름: 'PAPS' · '배구 수행능력' · 'PAPS+배구' */
+  /* 기준 이름: 'PAPS' · '배구 수행능력' · 'PAPS+배구' (여러 항목이면 '슛·드리블') */
   function fitnessLabel(options, short) {
     var b = basisOf(options);
-    if (b === 'skill') return options.sport + (short ? '' : ' 수행능력');
-    if (b === 'mix') return 'PAPS+' + options.sport;
+    if (b === 'skill') return sportLabel(options) + (short ? '' : ' 수행능력');
+    if (b === 'mix') return 'PAPS+' + sportLabel(options);
     return 'PAPS';
   }
   /* 편성 결과에 남기는 기준 (나중에 기준을 바꿔도 어떤 기준으로 짠 편성인지 알 수 있게) */
   function basisSnapshot(options) {
     var b = basisOf(options);
-    return { fitnessBasis: b, sport: b === 'paps' ? '' : options.sport, skillWeight: options.skillWeight };
+    return { fitnessBasis: b, sport: b === 'paps' ? '' : options.sport, sportItems: b === 'paps' ? [] : itemsOf(options), skillWeight: options.skillWeight };
   }
   /* 기준을 수행능력/섞기로 골랐는데 종목이 없거나 점수가 있는 학생이 없으면 false */
   function skillReady(session) {
     var o = session.options || {};
     if (o.fitnessBasis !== 'skill' && o.fitnessBasis !== 'mix') return true;
-    if (!o.sport) return false;
-    return (session.students || []).some(function (st) { return skillValue(st, o.sport) !== null; });
+    var it = itemsOf(o);
+    if (!it.length) return false;
+    return (session.students || []).some(function (st) { return it.some(function (x) { return skillValue(st, x) !== null; }); });
   }
 
   var api = {
@@ -397,7 +440,7 @@
     PAPS_ITEM_KEYS: PAPS_ITEM_KEYS, PAPS_ITEM_LABELS: PAPS_ITEM_LABELS, AREA_ITEMS: AREA_ITEMS, AREA_SHORT: AREA_SHORT,
     gradeKeyFor: gradeKeyFor, computePapsPoints: computePapsPoints, inferFromNeis: inferFromNeis,
     computeVirtues: computeVirtues, virtuesFromGiven: virtuesFromGiven, prepareStudents: prepareStudents,
-    applyFitnessBasis: applyFitnessBasis, basisOf: basisOf, skillValue: skillValue, fitnessLabel: fitnessLabel, skillReady: skillReady, basisSnapshot: basisSnapshot
+    applyFitnessBasis: applyFitnessBasis, basisOf: basisOf, skillValue: skillValue, fitnessLabel: fitnessLabel, skillReady: skillReady, basisSnapshot: basisSnapshot, itemsOf: itemsOf, sportLabel: sportLabel, itemScaler: itemScaler
   };
   root.AgoraScoring = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

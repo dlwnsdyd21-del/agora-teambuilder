@@ -830,35 +830,55 @@ test('prepareStudents 기준 paps: 예전과 같은 점수, 수행능력은 따�
   const a = S.prepareStudents(makeStudents(20, 3), { schoolLevel: '중', defaultGrade: 1 });
   const b = S.prepareStudents(st, { schoolLevel: '중', defaultGrade: 1, fitnessBasis: 'paps', sport: '배구' });
   a.forEach((p, i) => { approx(b[i].papsPoints, p.papsPoints); approx(b[i].papsTotal, p.papsPoints); assert.strictEqual(b[i].papsGrade, p.papsGrade); });
-  assert.strictEqual(b[0].skillPoints, st[0].skills['배구']);
+  const top = Math.max(...st.map(x => x.skills['배구']));
+  approx(b[0].skillPoints, st[0].skills['배구'] / top * 100);   // 만점을 안 넣으면 반 최고 기록 = 100점
   assert.strictEqual(b[0].fitnessBasis, 'paps');
 });
 test('prepareStudents 기준 skill: 수행능력 점수로 편성, 없는 학생은 평균 대체, PAPS 보존', () => {
   const st = withSkills(makeStudents(20, 3), '배구', 5, 4);   // 0·4·8·12·16번은 점수 없음
-  const o = { schoolLevel: '중', defaultGrade: 1, fitnessBasis: 'skill', sport: '배구' };
+  const o = { schoolLevel: '중', defaultGrade: 1, fitnessBasis: 'skill', sport: '배구', skillFull: { 배구: 100 } };   // 100점 만점
   const p = S.prepareStudents(st, o);
   const have = st.filter(s => s.skills).map(s => s.skills['배구']);
   const m = have.reduce((a, b) => a + b, 0) / have.length;
-  assert.strictEqual(p[1].papsPoints, st[1].skills['배구']);
+  approx(p[1].papsPoints, st[1].skills['배구']);
   assert.ok(p[0].papsImputed && p[0].skillImputed); approx(p[0].papsPoints, m);
   assert.ok(!p[1].papsImputed);
-  assert.strictEqual(p[1].papsGrade, T.gradeFromTotal(st[1].skills['배구']));
+  assert.strictEqual(p[1].papsGrade, T.gradeFromTotal(p[1].papsPoints));
   const base0 = S.prepareStudents(makeStudents(20, 3), { schoolLevel: '중', defaultGrade: 1 });
   approx(p[1].papsTotal, base0[1].papsPoints);
   assert.strictEqual(S.fitnessLabel(o), '배구 수행능력');
   /* 종목을 고르지 않으면 PAPS 그대로 */
   const q = S.prepareStudents(st, Object.assign({}, o, { sport: '' }));
   approx(q[1].papsPoints, base0[1].papsPoints); assert.strictEqual(S.fitnessLabel({ fitnessBasis: 'skill', sport: '' }), 'PAPS');
-  /* 범위 밖 값은 0~100 */
-  const c = S.prepareStudents([{ id: 'x', skills: { 배구: 140 } }, { id: 'y', skills: { 배구: -5 } }], o);
-  assert.strictEqual(c[0].papsPoints, 100); assert.strictEqual(c[1].papsPoints, 0);
+  /* 100이 넘는 기록: 만점을 안 넣으면 반 최고 기록을 100점으로 (모두 100으로 뭉개지지 않음) */
+  const o2 = { fitnessBasis: 'skill', sport: '줄넘기' };
+  const c = S.prepareStudents([{ id: 'x', skills: { 줄넘기: 200 } }, { id: 'y', skills: { 줄넘기: 150 } }, { id: 'z', skills: { 줄넘기: 120 } }], o2);
+  assert.deepStrictEqual(c.map(x => x.papsPoints), [100, 75, 60]);
+  const c2 = S.prepareStudents([{ id: 'x', skills: { 줄넘기: 200 } }, { id: 'y', skills: { 줄넘기: 150 } }], Object.assign({}, o2, { skillFull: { 줄넘기: 300 } }));
+  approx(c2[0].papsPoints, 200 / 3); approx(c2[1].papsPoints, 50);
 });
 test('prepareStudents 기준 mix: 수행능력 × w + PAPS × (1−w)', () => {
   const st = withSkills(makeStudents(12, 8), '농구', 2);
   const p = S.prepareStudents(st, { schoolLevel: '중', defaultGrade: 1, fitnessBasis: 'mix', sport: '농구', skillWeight: 0.3 });
   p.forEach(x => approx(x.papsPoints, 0.3 * x.skillPoints + 0.7 * x.papsTotal, 1e-9));
   assert.strictEqual(S.fitnessLabel({ fitnessBasis: 'mix', sport: '농구' }), 'PAPS+농구');
-  assert.deepStrictEqual(S.basisSnapshot({ fitnessBasis: 'mix', sport: '농구', skillWeight: 0.3 }), { fitnessBasis: 'mix', sport: '농구', skillWeight: 0.3 });
+  assert.deepStrictEqual(S.basisSnapshot({ fitnessBasis: 'mix', sport: '농구', skillWeight: 0.3 }), { fitnessBasis: 'mix', sport: '농구', sportItems: ['농구'], skillWeight: 0.3 });
+});
+test('여러 항목: 항목마다 0~100 환산 후 평균, 낮을수록 좋음, 일부만 있으면 있는 항목 평균', () => {
+  const st = [
+    { id: 'a', skills: { 슛: 10, 드리블: 8 } },     // 슛 10개(최고) · 드리블 8초(가장 빠름)
+    { id: 'b', skills: { 슛: 5, 드리블: 16 } },
+    { id: 'c', skills: { 슛: 8 } },                 // 드리블 기록 없음
+    { id: 'd' }                                     // 기록 없음 → 평균 대체
+  ];
+  const o = { fitnessBasis: 'skill', sport: '슛', sportItems: ['슛', '드리블'], skillLower: { 드리블: true } };
+  const p = S.prepareStudents(st, o);
+  approx(p[0].papsPoints, 100); approx(p[1].papsPoints, (50 + 50) / 2); approx(p[2].papsPoints, 80);
+  assert.ok(p[2].skillPartial && !p[2].skillImputed);
+  assert.ok(p[3].skillImputed); approx(p[3].papsPoints, (100 + 50 + 80) / 3);
+  assert.strictEqual(S.fitnessLabel(o), '슛·드리블 수행능력');
+  assert.strictEqual(S.sportLabel({ sportItems: ['a', 'b', 'c', 'd', 'e'] }), 'a·b 외 3');
+  assert.strictEqual(S.skillReady({ options: o, students: [{ skills: { 드리블: 3 } }] }), true);
 });
 test('skillReady: 수행능력 기준인데 종목·점수가 없으면 false', () => {
   assert.strictEqual(S.skillReady({ options: { fitnessBasis: 'paps' }, students: [] }), true);
@@ -879,8 +899,8 @@ test('buildTeams 수행능력 기준: 팀 평균 수행능력 범위가 허용�
 test('extractSkillTable: 종목 열 여러 개, "점수" 머리글, 학번, 범위 밖 값', () => {
   const a = P.extractSkillTable([['', ''], ['번호', '이름', '배구', '농구 점수', '플로어볼(100점)', '성별'], [1, '가', 80, 120, '', '남'], [2, '나', '', '', ''], ['', '다', 55, 60, 70]], '');
   assert.deepStrictEqual(a.sports, ['배구', '농구', '플로어볼']);
-  assert.strictEqual(a.records.length, 2); assert.strictEqual(a.clipped, 1); assert.strictEqual(a.skipped, 1);
-  assert.deepStrictEqual(a.records[0], { no: 1, name: '가', scores: { 배구: 80, 농구: 100 } });
+  assert.strictEqual(a.records.length, 2); assert.strictEqual(a.over100, 1); assert.strictEqual(a.skipped, 1);
+  assert.deepStrictEqual(a.records[0], { no: 1, name: '가', scores: { 배구: 80, 농구: 120 } });   // 100 넘는 기록도 그대로
   const b = P.extractSkillTable([['학번', '점수'], ['10105 라', 70]], '배구');
   assert.deepStrictEqual(b.records[0], { no: 5, name: '라', scores: { 배구: 70 } });
   const c = P.extractSkillTable([['번호', '점수'], [1, 70]], '');
@@ -894,6 +914,9 @@ test('hydrate: 예전 세션은 PAPS 기준, 종목 목록·오늘 종목 정리
   assert.strictEqual(old.options.fitnessBasis, 'paps'); assert.deepStrictEqual(old.sports, []); assert.strictEqual(old.options.skillWeight, 0.5);
   const s2 = St.hydrate({ students: [], sports: ['배구', '', 3, '농구'], options: { fitnessBasis: 'skill', sport: '축구', skillWeight: 7 } });
   assert.deepStrictEqual(s2.sports, ['배구', '농구']); assert.strictEqual(s2.options.sport, '배구'); assert.strictEqual(s2.options.skillWeight, 0.5);
+  assert.deepStrictEqual(s2.options.sportItems, ['배구']);
+  const s3 = St.hydrate({ students: [], sports: ['슛', '드리블'], options: { sport: '슛', sportItems: ['드리블', '없음', '슛', '드리블'] } });
+  assert.deepStrictEqual(s3.options.sportItems, ['드리블', '슛']); assert.strictEqual(s3.options.sport, '슛');
   assert.strictEqual(St.hydrate({ students: [], options: { fitnessBasis: 'zzz' } }).options.fitnessBasis, 'paps');
 });
 
