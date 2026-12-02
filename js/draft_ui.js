@@ -534,7 +534,7 @@
     }
     banner.appendChild(stats);
     var nMoved = (draft.moves || []).length;
-    banner.appendChild(h('p', { class: 'move-hint' }, '✋ 선수를 끌어 다른 팀에 놓으면 옮기고, 다른 선수 위에 놓으면 서로 바꿉니다 (클릭 → 클릭도 됩니다). 공정성 점수와 팀별 요약이 바로 바뀝니다.' + (nMoved ? ' · 지금까지 ' + nMoved + '번 옮김 (되돌리기로 취소)' : '')));
+    banner.appendChild(h('p', { class: 'move-hint' }, '✋ 선수를 끌어 다른 팀에 놓으면 옮기고, 다른 선수 위에 놓으면 서로 바꿉니다 (클릭 → 클릭도 됩니다). 팀의 마지막 선수를 옮기면 그 팀은 없어집니다. 공정성 점수와 팀별 요약이 바로 바뀝니다.' + (nMoved ? ' · 지금까지 ' + nMoved + '번 옮김 (되돌리기로 취소)' : '')));
     banner.appendChild(h('div', { class: 'actions' },
       draft.anonymous && !ui.revealNames ? h('button', { class: 'btn primary big', type: 'button', onclick: revealNames }, '🎭 이름 공개하기') : null,
       h('button', { class: 'btn' + (draft.anonymous && !ui.revealNames ? '' : ' primary') + ' big', type: 'button', onclick: finish }, '결과 저장하고 메인에서 보기'),
@@ -552,9 +552,9 @@
     if (swapId) to = teamOfId(swapId);
     if (from < 0 || to < 0 || (from === to)) return;
     if (draft.split && draft.teamGender[from] !== draft.teamGender[to]) { toast('남자 팀과 여자 팀 사이에서는 옮길 수 없습니다.', true); return; }
-    if (!swapId && draft.teams[from].length <= 1) { toast('팀에 한 명은 남아 있어야 합니다. 다른 선수 위에 놓으면 서로 바꿉니다.', true); return; }
     draft.moves = draft.moves || [];
-    draft.moves.push({ teams: draft.teams.map(function (t) { return t.slice(); }), slots: draft.slots.slice(), spent: draft.spent ? draft.spent.slice() : null, captains: draft.captains ? draft.captains.slice() : null });
+    draft.moves.push(JSON.parse(JSON.stringify(MOVE_KEYS.reduce(function (o, k) { o[k] = draft[k] === undefined ? null : draft[k]; return o; }, {}))));
+    var toName = draft.teamNames[to], fromName = draft.teamNames[from];
     var cost = function (x) { return draft.costs && draft.costs[x] ? draft.costs[x] : 0; };
     var a = draft.teams[from], b = draft.teams[to];
     if (swapId) {
@@ -567,16 +567,37 @@
     }
     /* 주장이 다른 팀으로 가면 그 팀의 주장 표시는 뺌 */
     if (draft.captains) [[from, id], [to, swapId]].forEach(function (x) { if (x[1] && draft.captains[x[0]] === x[1]) draft.captains[x[0]] = null; });
+    /* 마지막 한 명이 빠져 빈 팀이 되면 그 팀을 없앰 (6팀 → 5팀) */
+    var dropped = !swapId && !a.length;
+    if (dropped) { dropTeam(from); toName = draft.teamNames[to > from ? to - 1 : to]; }
     ui.moveSel = null; ui.calm = true;
     persist(); render();
     var nm = function (x) { return labelOf(byId[x]); };
-    toast(swapId ? nm(id) + ' ↔ ' + nm(swapId) + ' 자리를 바꿨습니다.' : nm(id) + ' → ' + draft.teamNames[to] + '(으)로 옮겼습니다.');
+    toast(swapId ? nm(id) + ' ↔ ' + nm(swapId) + ' 자리를 바꿨습니다.'
+      : dropped ? fromName + '의 마지막 선수 ' + nm(id) + '을(를) 옮겨 그 팀을 없앴습니다. 이제 팀 ' + draft.K + '개 (' + nm(id) + ' → 지금의 ' + toName + ', 되돌리기로 취소)'
+      : nm(id) + ' → ' + toName + '(으)로 옮겼습니다.');
+  }
+  /* 옮기기 전 상태로 되돌릴 때 필요한 값 (팀을 없애면 팀마다 있는 값이 모두 바뀜) */
+  var MOVE_KEYS = ['teams', 'slots', 'spent', 'budgets', 'captains', 'teamNames', 'teamGender', 'K', 'split', 'order', 'orderG', 'gq'];
+  /* 팀 t 를 없앰: 팀마다 있는 값에서 빼고, 기본 이름("4팀")은 새 번호에 맞춰 다시 붙임 */
+  function dropTeam(t) {
+    var oldNames = draft.teamNames.slice(), oldSplit = draft.split ? { 남: draft.split['남'], 여: draft.split['여'] } : null;
+    var g = draft.teamGender ? draft.teamGender[t] : null;
+    ['teams', 'slots', 'spent', 'budgets', 'captains', 'teamNames', 'teamGender'].forEach(function (k) { if (Array.isArray(draft[k])) draft[k].splice(t, 1); });
+    if (draft.gq) Object.keys(draft.gq).forEach(function (k) { if (Array.isArray(draft.gq[k])) draft.gq[k].splice(t, 1); });
+    var shift = function (arr) { return arr.filter(function (x) { return x !== t; }).map(function (x) { return x > t ? x - 1 : x; }); };
+    if (Array.isArray(draft.order)) draft.order = shift(draft.order);
+    if (draft.orderG) Object.keys(draft.orderG).forEach(function (k) { draft.orderG[k] = shift(draft.orderG[k]); });
+    if (draft.split && g) draft.split[g] = Math.max(0, (draft.split[g] | 0) - 1);
+    draft.K = draft.teams.length;
+    for (var i = 0; i < draft.K; i++) {
+      var old = i < t ? i : i + 1;
+      if (oldNames[old] === A.teamLabel(old, oldSplit)) draft.teamNames[i] = A.teamLabel(i, draft.split);
+    }
   }
   function undoMove() {
     var m = draft.moves.pop();
-    draft.teams = m.teams; draft.slots = m.slots;
-    if (m.spent) draft.spent = m.spent;
-    if (m.captains) draft.captains = m.captains;
+    Object.keys(m).forEach(function (k) { if (m[k] !== null || k === 'split' || k === 'gq') draft[k] = m[k]; });
     ui.moveSel = null; ui.calm = true;
     persist(); render();
     toast('옮기기를 하나 되돌렸습니다.');
@@ -710,6 +731,7 @@
       s.result = { teams: teams, original: teams.map(function (t) { return t.slice(); }), seed: draft.seed, log: log, builtAt: new Date().toISOString(), source: 'draft', mode: mode, note: '', split: draft.split || null,
         captains: (draft.captains || []).slice(), basis: S.basisSnapshot(s.options) };
       s.manualEdits = false; s.teamNames = draft.teamNames.slice(); s.draft = draft;
+      if (draft.split) { s.options.teamCountM = draft.split['남']; s.options.teamCountF = draft.split['여']; } else s.options.teamCount = draft.K;
     }, { noUndo: true });
     St.persistNow();
     toast('저장했습니다. 메인 화면 4단계에서 확인할 수 있습니다.');
