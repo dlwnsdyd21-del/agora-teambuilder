@@ -247,3 +247,11 @@ button, input { font: inherit; }
   #d-main.side .member { font-size: clamp(.85rem, min(calc(var(--wf) * 1cqw), calc(((100vh - 6.5rem) / var(--stack, 1) - var(--chrome) - var(--rows, 7) * .32rem) / (var(--rows, 7) * 2.62))), 1.5rem); }
   #d-main.side .pool { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 }
+.boards.calm .member { animation: none; }
+.member.movable { cursor: grab; transition: background .15s, box-shadow .15s, opacity .15s; }
+.member.movable:hover { background: rgba(255, 255, 255, .13); }
+.member.dragging { opacity: .35; }
+.member.move-sel { box-shadow: 0 0 0 2px #fff inset; background: rgba(255, 255, 255, .18); }
+.member.swap-ok { box-shadow: 0 0 0 2px var(--team, #fff) inset; background: rgba(255, 255, 255, .2); }
+.board.drop-ok { outline: 3px dashed var(--team, #fff); outline-offset: 2px; }
+.move-hint { margin: .3rem 0 0; font-size: .85rem; color: var(--muted); text-align: center; }
