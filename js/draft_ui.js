@@ -775,6 +775,43 @@
     setTimeout(function () { box.hidden = true; clear(box); }, 5000);
   }
 
+  /* ---------- 전체 화면 ----------
+   * 새 창으로 연 편성 화면을 교실 화면에 꽉 차게 띄우기 위한 단추 (F11 대신, 끄기는 ESC).
+   * 브라우저가 지원하지 않으면 단추를 숨긴다. */
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function fsCan() { var e = document.documentElement; return !!(e.requestFullscreen || e.webkitRequestFullscreen); }
+  function toggleFullscreen() {
+    var el = document.documentElement, p;
+    try {
+      if (fsOn()) p = (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else p = (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+      if (p && p['catch']) p['catch'](function () { toast('전체 화면으로 바꾸지 못했습니다. 키보드 F11 을 눌러 보세요.', true); });
+    } catch (e) { toast('전체 화면으로 바꾸지 못했습니다. 키보드 F11 을 눌러 보세요.', true); }
+  }
+  function renderFullBtn() {
+    var b = $('#d-full');
+    if (!b) return;
+    var on = fsOn();
+    b.textContent = on ? '⤡ 전체 화면 끄기' : '⛶ 전체 화면';
+    b.title = on ? '전체 화면을 끕니다 (F 키 또는 ESC)' : '전체 화면으로 보기 (F 키, 끄기는 ESC)';
+    b.classList.toggle('on', on);
+  }
+  function bindView() {
+    var b = $('#d-full');
+    if (!b) return;
+    if (!fsCan()) { b.hidden = true; return; }
+    b.addEventListener('click', toggleFullscreen);
+    document.addEventListener('fullscreenchange', renderFullBtn);
+    document.addEventListener('webkitfullscreenchange', renderFullBtn);
+    /* F 키로도 켜고 끄기 (입력 칸에 글자를 넣는 중에는 동작하지 않음) */
+    document.addEventListener('keydown', function (e) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/input|textarea|select/i.test(document.activeElement.tagName)) return;
+      if (e.key && e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); }
+    });
+    renderFullBtn();
+  }
+
   function bindStage() {
     $('#d-detail').addEventListener('change', function (e) { ui.detail = e.target.checked; render(); });
     $('#d-reveal').addEventListener('change', function (e) { if (e.target.checked) revealNames(); else { ui.revealNames = false; ui.revealAnim = false; render(); } });
@@ -798,7 +835,7 @@
   }
 
   function init() {
-    bindSetup(); bindStage(); bindMoves(); load();
+    bindSetup(); bindStage(); bindMoves(); bindView(); load();
     if (draft && draft.status === 'running') resetTimer();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
