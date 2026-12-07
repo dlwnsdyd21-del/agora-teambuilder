@@ -339,8 +339,13 @@
     var s = St.get();
     var cur = currentClassInfo(s);
     var choice = null;
+    var unknownCount = known.length && groups.length > known.length ? groups[groups.length - 1].recs.length : 0;
     if (known.length) {
-      if (cur) choice = known.find(function (g) { return sameClass(g, cur); }) || null;
+      if (cur) {
+        /* 학년을 모르는 학급 이름("3반")에 "1-3"과 "2-3"처럼 둘 이상이 맞으면 직접 고르게 함 */
+        var hits = known.filter(function (g) { return sameClass(g, cur); });
+        if (hits.length === 1) choice = hits[0];
+      }
       if (!choice && !cur && known.length === 1) choice = known[0];
       if (!choice && !cur && known.length >= 2 && s.students.length) {
         /* 현재 명단과 이름이 가장 많이 겹치는 반을 자동 선택 */
@@ -350,10 +355,23 @@
       }
       if (!choice) { renderClassPanel(kind, pd, col, groups, cur); return 'panel'; }
       recs = choice.recs.slice();
+      /*
+       * 고른 반 안에도 명단에 없는 학생이 있으면 확인.
+       * 설문(구글폼)은 학번을 학생이 직접 적으므로, 다른 반 학생이 이 반 학번을 적으면 여기서 걸림.
+       * 나이스(PAPS) 파일의 반은 공식이므로 그대로 반영(전학생 등 새 학생 추가가 정상).
+       */
+      if (kind === 'survey' && s.students.length) {
+        var mtc = P.matchToRoster(s.students, recs);
+        if (mtc.unmatched.length) {
+          renderUnmatchedPanel(kind, pd, col, recs, mtc, { excluded: col.recs.length - recs.length, classCount: known.length, unknownCount: unknownCount, chosen: choice });
+          return 'panel';
+        }
+      }
     } else if (s.students.length) {
       /* 파일에 반 정보가 없으면(나이스 조회 파일 등) 이름으로 학급을 확인: 현재 명단과 거의 안 겹치면
-       * 저장된 학급 중 이름이 맞는 반으로 전환하고, 없으면 섞기 전에 물어봄 */
+       * 저장된 학급 중 이름이 맞는 반으로 전환하고, 명단에 없는 학생은 섞기 전에 물어봄 */
       var named = recs.filter(function (r) { return r.name; });
+      var switched = null;
       if (named.length >= 3) {
         var curHit = nameOverlap(s.students, named);
         if (curHit < Math.ceil(named.length * 0.5)) {
@@ -363,16 +381,21 @@
             var hit = nameOverlap((e.session && e.session.students) || [], named);
             if (hit > bestHit) { bestHit = hit; bestSaved = e; }
           });
-          if (bestSaved && bestHit >= Math.ceil(named.length * 0.6)) {
-            switchClass(bestSaved.label);
-            finishApply(kind, pd, recs, col, { excluded: 0, classCount: 0, chosen: null, switched: bestSaved.label });
-            return true;
-          }
-          renderNameMismatchPanel(kind, pd, col, curHit, named.length); return 'panel';
+          if (bestSaved && bestHit > curHit && bestHit >= Math.ceil(named.length * 0.6)) { switchClass(bestSaved.label); switched = bestSaved.label; }
         }
       }
+      var s2 = St.get();
+      if (s2.students.length) {
+        var mt = P.matchToRoster(s2.students, recs);
+        if (mt.unmatched.length) {
+          renderUnmatchedPanel(kind, pd, col, recs, mt, { classCount: 0, unknownCount: 0, chosen: null, switched: switched });
+          return 'panel';
+        }
+      }
+      finishApply(kind, pd, recs, col, { excluded: 0, classCount: 0, chosen: null, switched: switched });
+      return true;
     }
-    finishApply(kind, pd, recs, col, { excluded: col.recs.length - recs.length, classCount: known.length, unknownCount: known.length ? (groups.length - known.length ? groups[groups.length - 1].recs.length : 0) : 0, chosen: choice });
+    finishApply(kind, pd, recs, col, { excluded: col.recs.length - recs.length, classCount: known.length, unknownCount: unknownCount, chosen: choice });
     return true;
   }
 
@@ -382,10 +405,12 @@
     var meta = { fileName: pd.fileName, sheetName: col.sheetName, papsGivenType: det.mapping.papsGivenType, neis: det.meta && det.meta.neis };
     var inferMsg = '';
     St.update(function (ss) {
+      /* 고른 반의 학급 정보가 비어 있으면 채움 (학급 이름은 교사가 정한 것을 그대로 둔다) */
       if (extra.chosen && !ss.classInfo) { ss.classInfo = { grade: extra.chosen.grade, cls: extra.chosen.cls }; if (!ss.classLabel) ss.classLabel = extra.chosen.label; }
       var report = applyRecordsTo(ss, kind, recs, meta);
       report.skipped = col.skipped; report.duplicates = col.duplicates; report.noData = col.noData; report.partial = col.partial; report.rows = col.rows;
       report.excluded = extra.excluded || 0; report.classCount = extra.classCount || 0; report.unknownCount = extra.unknownCount || 0; report.chosen = extra.chosen ? extra.chosen.label : null;
+      report.notInRoster = extra.notInRoster || 0; report.notInRosterNames = extra.notInRosterNames || [];
       ss.imports[kind] = report;
       if (meta.neis) {
         var inf = inferGenderInto(ss);
@@ -396,7 +421,7 @@
     pending[kind] = null;
     clear($('#map-' + kind));
     var rep = St.get().imports[kind] || {};
-    var msg = (extra.switched ? '이름이 맞는 ' + extra.switched + ' 학급으로 전환했습니다. ' : '') + (rep.added + rep.updated || recs.length) + '명의 자료를 반영했습니다' + (extra.chosen ? ' (' + extra.chosen.label + ' 학급)' : '') + (extra.excluded ? ' · 다른 반 ' + extra.excluded + '명은 제외' : '') + '.';
+    var msg = (extra.switched ? '이름이 맞는 ' + extra.switched + ' 학급으로 전환했습니다. ' : '') + (rep.added + rep.updated || recs.length) + '명의 자료를 반영했습니다' + (extra.chosen ? ' (' + extra.chosen.label + ' 학급)' : '') + (extra.excluded ? ' · 다른 반 ' + extra.excluded + '명은 제외' : '') + (extra.notInRoster ? ' · 명단에 없는 ' + extra.notInRoster + '명은 제외' : '') + '.';
     if (col.skipped.length) msg += ' 건너뛴 행 ' + col.skipped.length + '개는 1단계 검증 결과에서 확인하세요.';
     toast(msg + inferMsg);
   }
@@ -418,22 +443,44 @@
     return { applied: applied, inf: inf };
   }
 
-  /* 반 정보가 없는 파일인데 현재 명단과 이름이 거의 맞지 않을 때: 섞기 전에 확인 */
-  function renderNameMismatchPanel(kind, pd, col, hit, total) {
+  /*
+   * 파일에 명단(현재 학급)에 없는 학생이 있을 때: 섞기 전에 확인.
+   * 다른 반 파일, 다른 반 학생의 학번 오기재, 전학생 등이 여기로 들어온다.
+   * 기본 동작은 "명단 학생만 반영" — 다른 반 학생이 조용히 명단에 들어오지 않게 한다.
+   */
+  function renderUnmatchedPanel(kind, pd, col, recs, mt, extra) {
     var box = clear($('#map-' + kind));
     var s = St.get();
+    var un = mt.unmatched, matched = mt.matched;
+    var names = un.map(function (r) { return (r.no !== null && r.no !== undefined ? r.no + '번 ' : '') + (r.name || '(이름 없음)'); });
+    var papsLike = kind === 'paps';   // 나이스 파일이면 전학생 추가가 정상일 수 있음
     var wrap = h('div', { class: 'map-box class-panel' },
-      h('div', { class: 'row wrap' }, h('b', { text: '⚠ 명단과 이름이 맞지 않습니다' })),
-      h('p', { class: 'hint', text: '현재 화면' + (s.classLabel ? '(' + s.classLabel + ' 학급, ' : '(') + s.students.length + '명)의 이름과 이 파일(' + pd.fileName + ')의 이름이 ' + total + '명 중 ' + hit + '명만 같습니다. 다른 반 파일이거나 설문의 학번이 잘못 입력됐을 수 있어, 아직 합치지 않았습니다.' }),
-      h('div', { class: 'row wrap', style: 'margin-top:.4rem' },
-        h('button', { class: 'btn primary', type: 'button', title: '이름이 같은 학생은 이름으로, 나머지는 번호로 연결합니다', onclick: function () { finishApply(kind, pd, col.recs, col, { excluded: 0, classCount: 0, chosen: null }); } }, '그래도 이 학급에 합치기'),
-        h('button', { class: 'btn', type: 'button', title: '현재 학급은 저장하고, 이 파일로 새 학급을 만듭니다', onclick: function () {
-          var lbl = prompt('새 학급 이름을 입력하세요 (예: 1-3)', '');
-          if (!lbl || !lbl.trim()) return;
-          switchClass(lbl.trim());
-          finishApply(kind, pd, col.recs, col, { excluded: 0, classCount: 0, chosen: null });
-        } }, '새 학급으로 불러오기'),
-        h('button', { class: 'btn ghost', type: 'button', onclick: function () { pending[kind] = null; clear(box); } }, '취소')));
+      h('div', { class: 'row wrap' }, h('b', { text: '⚠ 명단에 없는 학생 ' + un.length + '명' })),
+      h('p', { class: 'hint', text: '현재 화면' + (s.classLabel ? '(' + s.classLabel + ' 학급, ' : '(') + s.students.length + '명)의 명단과 이 파일(' + pd.fileName + ')을 맞춰 보니, 파일의 ' + un.length + '명이 명단에 없습니다'
+        + (matched.length ? ' (명단과 연결된 학생 ' + matched.length + '명)' : '') + '. '
+        + (kind === 'survey' ? '다른 반 학생이 이 반 학번을 적었거나, 번호를 잘못 적었을 수 있습니다.' : '다른 반 파일이거나, 전학생처럼 명단에 없는 학생일 수 있습니다.') }),
+      h('p', { class: 'hint', text: '명단에 없는 학생: ' + names.slice(0, 20).join(' · ') + (names.length > 20 ? ' … 외 ' + (names.length - 20) + '명' : '') }));
+    var cf = mt.conflicts || [];
+    if (cf.length) wrap.appendChild(h('p', { class: 'hint', text: '번호는 같은데 이름이 다른 학생 ' + cf.length + '명: '
+      + cf.slice(0, 10).map(function (x) { return (x.rec.no !== null && x.rec.no !== undefined ? x.rec.no + '번 ' : '') + '명단 "' + (x.student.name || '') + '" / 파일 "' + (x.rec.name || '') + '"'; }).join(' · ')
+      + (cf.length > 10 ? ' …' : '') + ' — 그대로 합치면 명단 학생의 점수가 다른 학생 점수로 덮어써집니다.' }));
+    if ((col.duplicates || []).length) wrap.appendChild(h('p', { class: 'hint', text: '이 파일에는 번호가 겹치는 행이 ' + col.duplicates.length + '건 있습니다 — 여러 반이 한 시트에 섞여 있을 수 있습니다.' }));
+    var onlyRoster = h('button', { class: 'btn' + (papsLike ? '' : ' primary'), type: 'button', title: '명단에 있는 학생의 점수만 갱신하고, 명단에 없는 학생은 추가하지 않습니다',
+      onclick: function () { finishApply(kind, pd, matched, col, { excluded: extra.excluded || 0, classCount: extra.classCount || 0, unknownCount: extra.unknownCount || 0, chosen: extra.chosen || null, switched: extra.switched || null, notInRoster: un.length, notInRosterNames: names }); } },
+      '명단 학생만 반영 (' + matched.length + '명)');
+    var all = h('button', { class: 'btn' + (papsLike ? ' primary' : ''), type: 'button', title: '명단에 없는 학생도 이 학급 명단에 추가합니다',
+      onclick: function () { finishApply(kind, pd, recs, col, { excluded: extra.excluded || 0, classCount: extra.classCount || 0, unknownCount: extra.unknownCount || 0, chosen: extra.chosen || null, switched: extra.switched || null }); } },
+      '모두 반영 (' + un.length + '명 추가)');
+    var row = h('div', { class: 'row wrap', style: 'margin-top:.4rem' });
+    if (papsLike) { row.appendChild(all); row.appendChild(onlyRoster); } else { row.appendChild(onlyRoster); row.appendChild(all); }
+    row.appendChild(h('button', { class: 'btn', type: 'button', title: '현재 학급은 저장하고, 이 파일로 새 학급을 만듭니다', onclick: function () {
+      var lbl = prompt('새 학급 이름을 입력하세요 (예: 1-3)', '');
+      if (!lbl || !lbl.trim()) return;
+      switchClass(lbl.trim());
+      finishApply(kind, pd, recs, col, { excluded: 0, classCount: 0, chosen: extra.chosen || null });
+    } }, '새 학급으로 불러오기'));
+    row.appendChild(h('button', { class: 'btn ghost', type: 'button', onclick: function () { pending[kind] = null; clear(box); } }, '취소'));
+    wrap.appendChild(row);
     box.appendChild(wrap);
     box.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
@@ -484,10 +531,17 @@
     box.appendChild(wrap);
   }
   function importGroup(kind, pd, col, groups, g, cur) {
-    var s = St.get();
     var isCur = cur && g.key && sameClass(g, cur);
-    if (g.key && !isCur && s.students.length) switchClass(g.label, { grade: g.grade, cls: g.cls });
-    finishApply(kind, pd, g.recs.slice(), col, { excluded: col.recs.length - g.recs.length, classCount: groups.length, chosen: g.key ? g : null });
+    /* 현재 화면과 다른 반을 고르면 명단이 비어 있어도 그 반으로 전환 — 다른 반 이름 아래에 이 반 자료가 들어가지 않게 */
+    if (g.key && !isCur) switchClass(g.label, { grade: g.grade, cls: g.cls });
+    var recs = g.recs.slice(), extra = { excluded: col.recs.length - recs.length, classCount: groups.length, chosen: g.key ? g : null };
+    var cs = St.get();
+    /* "반 미상" 줄을 현재 학급에 합칠 때도 명단에 없는 학생은 먼저 확인 */
+    if (!g.key && cs.students.length) {
+      var mt = P.matchToRoster(cs.students, recs);
+      if (mt.unmatched.length) { renderUnmatchedPanel(kind, pd, col, recs, mt, extra); return; }
+    }
+    finishApply(kind, pd, recs, col, extra);
   }
   /* 학급 전환: 현재 화면을 학급 이름으로 저장하고, 저장본(없으면 새 세션)을 불러옴 */
   function switchClass(label, classInfo, quiet) {
@@ -636,8 +690,15 @@
       if (nk && byName[nk] && byName[nk].length === 1 && fileNames[nk] === 1) st = byName[nk][0];
       if (!st && k && byKey[k]) {
         var cand = byKey[k];
-        /* 번호는 같지만 이름이 다른데, 그 학생 이름이 파일에 따로 있으면 다른 학생 */
-        if (!(cand.name && nk && normName(cand.name) !== nk && fileNames[normName(cand.name)])) st = cand;
+        /*
+         * 번호는 같은데 이름이 다를 때:
+         *  - 나이스(PAPS) 파일의 번호·이름은 공식이므로 같은 학생으로 보고 이름을 고침
+         *    (단, 명단 그 학생의 이름이 파일에 따로 있으면 서로 다른 학생)
+         *  - 설문은 다른 반 학생이 이 반 학번·번호를 적은 경우가 많아 다른 학생으로 둠
+         *    (그러지 않으면 명단 학생의 점수가 다른 반 학생 점수로 덮어써짐)
+         */
+        if (cand.name && nk && normName(cand.name) !== nk) { if (kind === 'paps' && !fileNames[normName(cand.name)]) st = cand; }
+        else st = cand;
       }
       if (st && usedBy[st.id] && usedBy[st.id] !== (nk || k)) st = null;   // 한 학생에 두 행이 붙지 않도록
       if (st && kind === 'paps' && r.no !== null && r.no !== undefined && st.no !== r.no && nk && st.name && normName(st.name) === nk) {
@@ -722,6 +783,7 @@
         /* 검증 보고 */
         var issues = [];
         if (im.excluded) issues.push('다른 반 ' + (im.excluded - (im.unknownCount || 0)) + '명 제외' + (im.classCount ? ' (파일에 ' + im.classCount + '개 반)' : '') + (im.unknownCount ? ' · 반 미상 ' + im.unknownCount + '명 제외' : ''));
+        if (im.notInRoster) issues.push('명단에 없는 ' + im.notInRoster + '명 제외');
         if (im.skipped && im.skipped.length) issues.push('건너뛴 행 ' + im.skipped.length);
         if (im.duplicates && im.duplicates.length) issues.push('번호 중복 ' + im.duplicates.length + '건');
         if (im.nameMismatch && im.nameMismatch.length) issues.push('이름 불일치 ' + im.nameMismatch.length + '건');
@@ -738,6 +800,7 @@
           (im.renumbered || []).forEach(function (x) { ul.appendChild(h('li', { text: x.name + ' — 설문의 번호 ' + x.from + '번을 나이스 번호 ' + x.to + '번으로 고쳤습니다 (이름으로 연결).' })); });
           if (im.partial) ul.appendChild(h('li', { text: '32문항 중 일부에 응답이 없는 학생 ' + im.partial + '명 — 덕목별 5문항 이상이면 평균을 쓰고, 미만이면 학급 평균으로 대체합니다.' }));
           if (im.noData) ul.appendChild(h('li', { text: '점수 열이 비어 있는 행 ' + im.noData + '개 — 명단에는 들어가며 결측(대체)으로 표시됩니다.' }));
+          if (im.notInRoster) ul.appendChild(h('li', { text: '명단에 없는 ' + im.notInRoster + '명은 반영하지 않았습니다' + ((im.notInRosterNames || []).length ? ' — ' + im.notInRosterNames.slice(0, 20).join(' · ') + (im.notInRosterNames.length > 20 ? ' …' : '') : '') + '. 다른 반 학생이 이 반 학번을 적었거나, 전학생처럼 명단에 없는 학생입니다.' }));
           if (im.excluded) ul.appendChild(h('li', { text: '다른 반 ' + im.excluded + '명은 반영하지 않았습니다. 그 반을 편성하려면 "다른 반 보기"에서 반을 고르거나 모든 반을 각각 저장하세요.' }));
           dt.appendChild(ul);
           el.appendChild(dt);
@@ -901,7 +964,88 @@
     var inact = St.inactiveStudents(s).length;
     var edited = prep.filter(function (p) { return p.papsDetail && p.papsDetail.overridden; }).length;
     var link =(s.imports && s.imports.paps && s.imports.survey) ? ' · 두 자료 연결 ' + both + '명' + (onlyP ? ' · PAPS만 ' + onlyP : '') + (onlyS ? ' · 설문만 ' + onlyS : '') : '';
+    renderRosterCheck(s);
     $('#roster-summary').textContent = s.students.length ? ((s.classLabel ? s.classLabel + ' 학급 · ' : '') + '총 ' + s.students.length + '명 · 남 ' + m + ' 여 ' + f + (u ? ' 미상 ' + u : '') + ' · PAPS ' + hasP + '명' + (rel ? ' (상대점수 ' + rel + '명)' : '') + (edited ? ' (교사 수정 ' + edited + '명)' : '') + (showSkill && sport ? ' · ' + sport + ' ' + hasK + '명' : '') + ' · 인성 ' + hasV + '명' + link + (inact ? ' · 오늘 불참 ' + inact + '명 (편성 ' + (s.students.length - inact) + '명)' : '')) : '';
+  }
+
+  /* ---------- 다른 반 학생 점검 ----------
+   * 이미 만들어 둔 명단에 다른 반 학생이 섞여 있는지 확인한다.
+   *  (1) 자료에 적힌 반(학생.cls)이 이 학급과 다른 학생 → 지우기 대상
+   *  (2) 출석번호가 겹치는 학생 (한 반에 같은 번호는 없음) → 나이스(PAPS) 자료가 있는 쪽을 이 반 학생으로 보고,
+   *      설문만 있는 쪽을 지우기 대상으로. 가릴 수 없으면 지우지 않고 "확인하세요"로만 보여 준다.
+   * 교사가 "이 반 학생"이라고 확인한 학생(crossClassOk)은 다시 묻지 않는다. */
+  function crossClassSuspects(s) {
+    var cur = currentClassInfo(s);
+    var ok = {}; (s.crossClassOk || []).forEach(function (id) { ok[id] = true; });
+    var remove = [], review = [], picked = {};
+    function clsOf(st) { return { grade: st.grade === undefined ? null : st.grade, cls: st.cls }; }
+    function otherClass(st) { return cur && st.cls !== null && st.cls !== undefined && !sameClass(clsOf(st), cur); }
+    /* (1) 반이 다른 학생 */
+    s.students.forEach(function (st) {
+      if (ok[st.id] || picked[st.id]) return;
+      if (otherClass(st)) { remove.push({ st: st, why: '자료에 ' + classLabelOf(clsOf(st)) + ' 반으로 적혀 있음' }); picked[st.id] = true; }
+    });
+    /* (2) 출석번호가 겹치는 묶음 */
+    var byNo = {};
+    s.students.forEach(function (st) { if (st.no !== null && st.no !== undefined) (byNo[st.no] = byNo[st.no] || []).push(st); });
+    Object.keys(byNo).forEach(function (no) {
+      var grp = byNo[no].filter(function (st) { return !ok[st.id] && !picked[st.id]; });
+      if (byNo[no].length < 2 || !grp.length) return;
+      /* 이미 "반이 다름"으로 걸린 학생은 기준으로 삼지 않는다 (둘 다 지우게 되지 않도록) */
+      var official = byNo[no].filter(function (st) { return st.source && st.source.paps && !picked[st.id]; });
+      if (official.length === 1) {
+        /* 나이스 자료가 있는 한 명만 이 반 학생 — 나머지는 다른 반 학생이 번호를 잘못 적은 쪽 */
+        grp.forEach(function (st) {
+          if (st.id === official[0].id) return;
+          remove.push({ st: st, why: '출석번호 ' + no + '번이 ' + (official[0].name || '') + ' 학생과 겹침 (나이스 자료 없음)' });
+          picked[st.id] = true;
+        });
+      } else {
+        grp.forEach(function (st) { review.push({ st: st, why: '출석번호 ' + no + '번이 겹침 — 어느 쪽이 이 반 학생인지 확인하세요' }); picked[st.id] = true; });
+      }
+    });
+    return { remove: remove, review: review };
+  }
+  function renderRosterCheck(s) {
+    var box = $('#roster-check');
+    if (!box) return;
+    clear(box);
+    var sus = crossClassSuspects(s);
+    var all = sus.remove.concat(sus.review);
+    box.hidden = !all.length;
+    if (!all.length) return;
+    var rmIds = sus.remove.map(function (x) { return x.st.id; });
+    var allIds = all.map(function (x) { return x.st.id; });
+    box.appendChild(h('div', { class: 'row wrap' }, h('b', { text: '⚠ 다른 반 학생으로 보이는 ' + all.length + '명' }),
+      h('span', { class: 'hint', text: (s.classLabel ? s.classLabel + ' 학급' : '이 학급') + ' 명단(' + s.students.length + '명)에 다른 반 자료가 섞인 것 같습니다. 확인한 뒤 지우거나, 이 반 학생이면 그대로 두세요.' })));
+    var ul = h('ul', { class: 'check-list' });
+    all.slice(0, 30).forEach(function (x) { ul.appendChild(h('li', null, h('b', { text: label(x.st) }), h('span', { class: 'hint', text: ' — ' + x.why }))); });
+    if (all.length > 30) ul.appendChild(h('li', { class: 'hint', text: '… 외 ' + (all.length - 30) + '명' }));
+    box.appendChild(ul);
+    var row = h('div', { class: 'row wrap' });
+    if (rmIds.length) row.appendChild(h('button', { class: 'btn primary small', type: 'button', title: '반이 다른 학생만 명단에서 지웁니다 (되돌리기로 복구할 수 있습니다)', onclick: function () {
+      if (!confirm(sus.remove.length + '명을 명단에서 지울까요?\n\n' + sus.remove.slice(0, 15).map(function (x) { return label(x.st) + ' (' + x.why + ')'; }).join('\n') + (sus.remove.length > 15 ? '\n…' : '') + '\n\n잘못 지웠으면 위의 "되돌리기"를 누르세요.')) return;
+      removeStudents(rmIds);
+      toast(rmIds.length + '명을 명단에서 지웠습니다. 잘못 지웠으면 "되돌리기"를 누르세요.');
+    } }, '다른 반 학생 지우기 (' + rmIds.length + '명)'));
+    row.appendChild(h('button', { class: 'btn ghost small', type: 'button', title: '모두 이 반 학생입니다 — 다시 묻지 않습니다', onclick: function () {
+      St.update(function (ss) { ss.crossClassOk = (ss.crossClassOk || []).concat(allIds).filter(function (v, i, a) { return a.indexOf(v) === i; }); });
+      toast('이 반 학생으로 확인했습니다. 명단에서 학생을 지우려면 각 줄의 삭제 단추를 누르세요.');
+    } }, '모두 이 반 학생입니다'));
+    box.appendChild(row);
+  }
+  /* 학생을 명단에서 지움 (결과 팀·제약·주장·드래프트에서도 뺌) */
+  function removeStudents(ids) {
+    var pick = {}; ids.forEach(function (id) { pick[id] = true; });
+    St.update(function (s) {
+      s.students = s.students.filter(function (x) { return !pick[x.id]; });
+      if (s.result && Array.isArray(s.result.teams)) s.result.teams = s.result.teams.map(function (t) { return t.filter(function (x) { return !pick[x]; }); });
+      s.options.together = (s.options.together || []).filter(function (p) { return !p.some(function (x) { return pick[x]; }); });
+      s.options.apart = (s.options.apart || []).filter(function (p) { return !p.some(function (x) { return pick[x]; }); });
+      if (s.options.pinned) Object.keys(s.options.pinned).forEach(function (k) { if (pick[k]) delete s.options.pinned[k]; });
+      if (s.options.captains) Object.keys(s.options.captains).forEach(function (k) { if (pick[s.options.captains[k]]) delete s.options.captains[k]; });
+      s.crossClassOk = (s.crossClassOk || []).filter(function (id) { return !pick[id]; });
+    });
   }
 
   /* 성별 한 번에 넣기 막대 (표 아래): 빈칸이 있으면 화면 아래에 붙어 따라다님 */
@@ -1087,13 +1231,7 @@
       var id = btn.closest('tr').dataset.id;
       var st = St.get().students.find(function (x) { return x.id === id; });
       if (!st || !confirm(label(st) + ' 학생을 명단에서 삭제할까요?')) return;
-      St.update(function (s) {
-        s.students = s.students.filter(function (x) { return x.id !== id; });
-        if (s.result) s.result.teams = s.result.teams.map(function (t) { return t.filter(function (x) { return x !== id; }); });
-        s.options.together = (s.options.together || []).filter(function (p) { return p.indexOf(id) < 0; });
-        s.options.apart = (s.options.apart || []).filter(function (p) { return p.indexOf(id) < 0; });
-        if (s.options.pinned) delete s.options.pinned[id];
-      });
+      removeStudents([id]);
     });
     ['남', '여'].forEach(function (g) {
       $(g === '남' ? '#btn-gfill-m' : '#btn-gfill-f').addEventListener('click', function () {
@@ -1921,6 +2059,17 @@
   function bindTopEvents() {
     $('#class-label').addEventListener('change', function (e) {
       var v = e.target.value.trim();
+      var s0 = St.get();
+      /*
+       * 저장된 다른 학급 이름을 적으면 "전환"인지 "이름만 바꾸기"인지 먼저 물어봄.
+       * 그냥 이름만 바꾸면 지금 화면(다른 반 학생들)이 그 학급 저장본을 덮어써 반이 섞인다.
+       */
+      if (v && v !== (s0.classLabel || '') && St.listSaved().some(function (x) { return x.label === v; })) {
+        if (confirm('"' + v + '" 학급은 이미 저장되어 있습니다.\n\n[확인] 저장된 "' + v + '" 학급을 엽니다 (지금 화면은 저장됩니다).\n[취소] 지금 화면의 학급 이름만 "' + v + '"로 바꿉니다 — 저장하면 "' + v + '" 학급이 지금 화면 내용으로 덮어써집니다.')) {
+          switchClass(v);
+          return;
+        }
+      }
       St.update(function (s) {
         s.classLabel = v;
         var pc = P.parseClass(v);

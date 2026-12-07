@@ -32,6 +32,7 @@
       result: null,                            // {teams:[[ids]], seed, log, builtAt, source?: 'auto'|'draft', mode?, captains?: [id|null]}
       teamHistory: [],                         // 지난 편성들 [[[ids]]] (최근 것이 앞) — "새로운 조합" 편성 때 같은 팀이 덜 겹치게
       manualEdits: false,
+      crossClassOk: [],                        // 다른 반 학생으로 보였지만 교사가 "이 반 학생"이라고 확인한 학생 id
       studentView: false,
       teamNames: [],                           // 드래프트 화면에서 정한 팀 이름
       draft: null                              // 진행 중/완료된 드래프트 상태 (draft_logic)
@@ -50,6 +51,7 @@
     if (!Array.isArray(s.students)) s.students = [];
     if (!s.imports) s.imports = { paps: null, survey: null };
     if (!Array.isArray(s.teamHistory)) s.teamHistory = [];
+    if (!Array.isArray(s.crossClassOk)) s.crossClassOk = [];
     if (!Array.isArray(s.sports)) s.sports = [];
     s.sports = s.sports.filter(function (x) { return typeof x === 'string' && x.trim(); });
     if (['paps', 'skill', 'mix'].indexOf(s.options.fitnessBasis) < 0) s.options.fitnessBasis = 'paps';

@@ -920,5 +920,63 @@ test('hydrate: 예전 세션은 PAPS 기준, 종목 목록·오늘 종목 정리
   assert.strictEqual(St.hydrate({ students: [], options: { fitnessBasis: 'zzz' } }).options.fitnessBasis, 'paps');
 });
 
+console.log('\n[다른 반 혼입 방지]');
+test('matchToRoster: 이름·번호로 연결, 명단에 없는 학생은 unmatched', () => {
+  const roster = [
+    { id: 'n1', no: 1, name: '김가나' },
+    { id: 'n2', no: 2, name: '이다라' },
+    { id: 'n3', no: 3, name: '박마바' }
+  ];
+  /* (1) 이름이 명단에 한 명뿐이면 번호가 틀려도 이름으로 */
+  let r = P.matchToRoster(roster, [{ no: 7, name: '박마바' }]);
+  assert.strictEqual(r.unmatched.length, 0);
+  assert.strictEqual(r.pairs[0].student.id, 'n3');
+  /* (2) 이름이 없으면 번호로 */
+  r = P.matchToRoster(roster, [{ no: 2, name: null }]);
+  assert.strictEqual(r.pairs[0].student.id, 'n2');
+  /* (3) 번호는 같은데 이름이 다르고, 그 번호의 명단 학생이 파일에 따로 있으면 다른 학생(= 다른 반 학생) */
+  r = P.matchToRoster(roster, [{ no: 1, name: '김가나' }, { no: 1, name: '추사른' }]);
+  assert.strictEqual(r.matched.length, 1);
+  assert.strictEqual(r.unmatched.length, 1);
+  assert.strictEqual(r.unmatched[0].name, '추사른');
+  /* (4) 명단에 없는 번호·이름은 unmatched */
+  r = P.matchToRoster(roster, [{ no: 25, name: '한여름' }]);
+  assert.strictEqual(r.unmatched.length, 1);
+  /* (5) 번호가 같고 이름이 다르면 그 이름이 파일에 없어도 다른 학생 (다른 반 학생의 학번 오기재) */
+  r = P.matchToRoster(roster, [{ no: 1, name: '최다른' }]);
+  assert.strictEqual(r.matched.length, 0);
+  assert.strictEqual(r.conflicts.length, 1);
+  assert.strictEqual(r.conflicts[0].student.id, 'n1');
+  assert.strictEqual(r.conflicts[0].rec.name, '최다른');
+  /* (6) 같은 이름이 명단에 둘이면 번호로 연결 */
+  const dup = [{ id: 'n1', no: 1, name: '김가나' }, { id: 'n5', no: 5, name: '김가나' }];
+  r = P.matchToRoster(dup, [{ no: 5, name: '김가나' }]);
+  assert.strictEqual(r.pairs[0].student.id, 'n5');
+  /* (7) 명단이 비면 모두 unmatched (첫 자료 불러오기) */
+  assert.strictEqual(P.matchToRoster([], [{ no: 1, name: '가' }]).unmatched.length, 1);
+});
+test('한 시트에 여러 반이 있는 설문 파일: 학번으로 반이 갈리고, 다른 반 학생은 연결되지 않음', () => {
+  const header = ['학번', '이름'].concat(Q.ITEMS.map((t, i) => (i + 1) + '. ' + t));
+  const rows = [header,
+    ['10101 김가나', '김가나'].concat(new Array(32).fill(4)),
+    ['10201 이다라', '이다라'].concat(new Array(32).fill(3)),
+    ['10102 박마바', '박마바'].concat(new Array(32).fill(5))];
+  const det = P.detectTable(rows);
+  const recs = P.extractStudents(rows, det);
+  assert.strictEqual(recs.length, 3);
+  assert.deepStrictEqual(recs.map(r => P.classKeyOf(r)), ['1-1', '1-2', '1-1']);
+  assert.deepStrictEqual(recs.map(r => r.no), [1, 1, 2]);
+  /* 1-1 명단에 1-2 학생(1번 이다라)은 연결되지 않음 — 확인 없이 들어오지 않게 */
+  const roster11 = [{ id: 'n1', no: 1, name: '김가나' }, { id: 'n2', no: 2, name: '박마바' }];
+  const only12 = recs.filter(r => P.classKeyOf(r) === '1-2');
+  assert.strictEqual(P.matchToRoster(roster11, only12).unmatched.length, 1);
+});
+test('state: crossClassOk(이 반 학생으로 확인한 목록)는 세션에 보존', () => {
+  const St = require(path.join(__dirname, '..', 'js', 'state.js'));
+  assert.deepStrictEqual(St.newSession().crossClassOk, []);
+  assert.deepStrictEqual(St.hydrate({ students: [], crossClassOk: ['n1'] }).crossClassOk, ['n1']);
+  assert.deepStrictEqual(St.hydrate({ students: [], crossClassOk: 'x' }).crossClassOk, []);
+});
+
 console.log(`\n${passed} passed, ${failed} failed` + (skipped ? `, ${skipped} skipped (예시 파일 없음)` : ''));
 process.exit(failed ? 1 : 0);

@@ -442,6 +442,38 @@
   /* ---------- 병합 ---------- */
   function keyOf(rec) { return rec.no !== null && rec.no !== undefined ? 'n' + rec.no : (rec.name ? 'm' + norm(rec.name) : null); }
 
+  /*
+   * 파일 레코드를 지금 명단의 학생과 짝지음 (추가·갱신은 하지 않음 — 판단만).
+   * 연결 순서: (1) 이름이 명단에 한 명뿐이고 파일에도 한 번만 나오면 이름으로 (번호를 잘못 적어도 연결)
+   *           (2) 아니면 번호로 — 단, 둘 다 이름이 있고 서로 다르면 같은 학생으로 보지 않음.
+   *               (다른 반 학생이 이 반 학번·번호를 적으면 그 학생의 점수가 명단 학생을 덮어쓰기 때문)
+   * 반환 { pairs:[{rec, student}], matched:[rec], unmatched:[rec], conflicts:[{rec, student}] }
+   * unmatched = 지금 명단에 없는 학생의 행, conflicts = 번호는 같은데 이름이 다른 행
+   */
+  function matchToRoster(students, recs) {
+    students = students || []; recs = recs || [];
+    var byKey = {}, byName = {}, fileNames = {};
+    students.forEach(function (st) {
+      var k = keyOf(st);
+      if (k && !byKey[k]) byKey[k] = st;
+      if (st.name) { var nk = norm(st.name); (byName[nk] = byName[nk] || []).push(st); }
+    });
+    recs.forEach(function (r) { if (r.name) { var nk = norm(r.name); fileNames[nk] = (fileNames[nk] || 0) + 1; } });
+    var pairs = [], matched = [], unmatched = [], conflicts = [];
+    recs.forEach(function (r) {
+      var k = keyOf(r), nk = r.name ? norm(r.name) : null, st = null, clash = null;
+      if (nk && byName[nk] && byName[nk].length === 1 && fileNames[nk] === 1) st = byName[nk][0];
+      if (!st && k && byKey[k]) {
+        var cand = byKey[k];
+        if (cand.name && nk && norm(cand.name) !== nk) clash = cand;   // 번호는 같고 이름이 다름 → 다른 학생
+        else st = cand;
+      }
+      if (st) { pairs.push({ rec: r, student: st }); matched.push(r); }
+      else { unmatched.push(r); if (clash) conflicts.push({ rec: r, student: clash }); }
+    });
+    return { pairs: pairs, matched: matched, unmatched: unmatched, conflicts: conflicts };
+  }
+
   /* paps: PAPS 파일 레코드, survey: 인성 파일 레코드 → 세션 학생 배열 */
   function mergeStudents(papsRecs, surveyRecs) {
     var map = {}, order = [];
@@ -542,7 +574,7 @@
   var api = {
     extractSkillTable: extractSkillTable, skillSportName: skillSportName,
     FIELD_DEFS: FIELD_DEFS, classifyHeader: classifyHeader, detectTable: detectTable, extractStudents: extractStudents, extractReport: extractReport,
-    parseDelimitedText: parseDelimitedText, readWorkbook: readWorkbook, mergeStudents: mergeStudents,
+    parseDelimitedText: parseDelimitedText, readWorkbook: readWorkbook, mergeStudents: mergeStudents, matchToRoster: matchToRoster,
     parseGender: parseGender, parseNo: parseNo, parseHakbun: parseHakbun, parseClass: parseClass, classKeyOf: classKeyOf,
     likertValue: likertValue, combineHeaders: combineHeaders
   };
